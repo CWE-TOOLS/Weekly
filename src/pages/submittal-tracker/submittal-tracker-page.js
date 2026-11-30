@@ -1,7 +1,8 @@
 /**
  * Submittal Tracker page
- * Rows = `submittals` table. Every portal project with a PM gets a row
- * (DB trigger + backfill here). Kickoff / Need By are read live from `projects`.
+ * Rows = `submittals` table. Projects created in the portal from 2026-11-30 on
+ * get a row automatically once they have a PM (DB trigger). Kickoff / Need By /
+ * PM are read live from `projects`.
  * Status and the day counts are calculated, as the old Google Sheet did.
  * @module pages/submittal-tracker/submittal-tracker-page
  */
@@ -104,25 +105,7 @@ async function loadBase() {
 
 async function loadRows() {
     S.rows = await loadAllSubmittals();
-    await backfillProjectRows();
     fillPeopleDatalist();
-}
-
-/** Belt-and-braces for the DB trigger: any project with a PM and no row gets one. */
-async function backfillProjectRows() {
-    const have = new Set(S.rows.map(r => r.project_number).filter(Boolean));
-    const missing = S.projects.filter(p => p.pm && String(p.pm).trim() && !have.has(String(p.project_number)));
-    if (!missing.length) return;
-    for (const p of missing) {
-        try {
-            const saved = await saveSubmittal({ project_number: String(p.project_number), job_name: p.project_name || '', person: '', notes: '' });
-            S.rows.push(saved);
-        } catch (err) {
-            // a concurrent trigger/page may have inserted it — reload once at the end
-            logger.warn('[submittal-tracker] backfill insert failed', p.project_number, err);
-        }
-    }
-    S.rows = await loadAllSubmittals();
 }
 
 function fillProjectsDatalist() {

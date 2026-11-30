@@ -2,12 +2,12 @@
 -- Replaces the "Submittal-Tracker" Google Sheet.
 --
 -- How rows get here:
---   * Automatically: every portal project with a PM assigned gets a row, the
---     moment the PM is set (trigger below) — plus a one-time backfill of the
---     projects that already have a PM.
---   * Seed: the rows typed into the old Google Sheet. These have no Job # yet;
---     a PM links each one by typing the Job # on the page (the page then
---     merges it into the auto-created row for that project, if one exists).
+--   * Seed: the rows typed into the old Google Sheet (the only rows to start —
+--     every other portal job's submittal is already done). These have no Job #
+--     yet; a PM links each one by typing the Job # on the page.
+--   * Automatically: every project created in the portal from 2026-11-30 on
+--     gets a row as soon as it has a PM (trigger below). Older projects are
+--     left alone.
 --
 -- Kickoff and Need By are NOT stored here: the page reads
 -- projects.project_date (Kickoff) and projects.need_by_date (Need By) live via
@@ -91,14 +91,17 @@ WHERE  s.project_number IS NULL
   AND  (SELECT count(*) FROM projects q WHERE lower(trim(q.project_name)) = lower(trim(s.job_name))) = 1;
 
 -- ---------------------------------------------------------------------------
--- Auto rows: every project with a PM gets a tracker row.
+-- Auto rows: every project created from 2026-11-30 on gets a tracker row as
+-- soon as it has a PM. (Projects created before that date are not pulled in —
+-- their submittals are already complete.)
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION submittals_ensure_row_for_project()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    IF NEW.pm IS NOT NULL AND btrim(NEW.pm) <> '' THEN
+    IF NEW.pm IS NOT NULL AND btrim(NEW.pm) <> ''
+       AND COALESCE(NEW.created_at, now()) >= TIMESTAMPTZ '2026-11-30 00:00:00-05' THEN
         INSERT INTO submittals (project_number, job_name)
         VALUES (NEW.project_number, COALESCE(NEW.project_name, ''))
         ON CONFLICT (project_number) DO NOTHING;
@@ -112,13 +115,6 @@ CREATE TRIGGER submittals_on_project_pm
     AFTER INSERT OR UPDATE OF pm ON projects
     FOR EACH ROW
     EXECUTE FUNCTION submittals_ensure_row_for_project();
-
--- One-time backfill for projects that already have a PM.
-INSERT INTO submittals (project_number, job_name)
-SELECT p.project_number, COALESCE(p.project_name, '')
-FROM   projects p
-WHERE  p.pm IS NOT NULL AND btrim(p.pm) <> ''
-ON CONFLICT (project_number) DO NOTHING;
 
 COMMIT;
 
