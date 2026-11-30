@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Submittal Tracker - Weekly Schedule</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='0.9em' font-size='90'%3E📐%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="src/styles/variables.css">
+    <link rel="stylesheet" href="src/styles/base.css">
+    <link rel="stylesheet" href="src/styles/buttons.css">
+    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261130-3">
+    <link rel="stylesheet" href="src/styles/submittal-tracker.css?v=20261130-1">
+</head>
+<body>
+<div id="st-app">
+    <header class="pp-header">
+        <div class="pp-header-left">
+            <a href="project-portal.html" class="pp-back-link" aria-label="Back to Project Portal">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="19" y1="12" x2="5" y2="12"/>
+                    <polyline points="12 19 5 12 12 5"/>
+                </svg>
+                <span>Project Portal</span>
+            </a>
+            <h1 class="st-title">Submittal Tracker</h1>
+        </div>
+        <div class="pp-header-right">
+            <a href="index.html" class="pp-link-btn">Weekly Schedule</a>
+            <a href="releasability.html" class="pp-link-btn">Releasability Board</a>
+            <a href="scheduler.html" class="pp-link-btn">Plant Scheduler</a>
+        </div>
+    </header>
+
+    <div class="st-toolbar">
+        <input type="search" id="st-search" class="st-search" placeholder="Search job #, name, PM, drafter…" autocomplete="off">
+        <label class="st-ctl">Drafter
+            <select id="st-f-person"><option value="">All</option></select>
+        </label>
+        <label class="st-ctl">Status
+            <select id="st-f-status">
+                <option value="">All</option>
+                <option value="Not Started">Not Started</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Complete">Complete</option>
+                <option value="Revision Requested">Revision Requested</option>
+                <option value="Revised – Resubmitted">Revised – Resubmitted</option>
+            </select>
+        </label>
+        <label class="st-ctl st-check"><input type="checkbox" id="st-hide-done"> Hide complete</label>
+        <label class="st-ctl st-check"><input type="checkbox" id="st-unlinked-only"> Needs Job # only</label>
+        <span class="st-spacer"></span>
+        <span id="st-count" class="st-count"></span>
+        <button type="button" class="pp-secondary-btn" id="st-refresh" title="Reload from the database">Refresh</button>
+        <button type="button" class="pp-secondary-btn" id="st-print" title="Print the list as shown">Print</button>
+        <button type="button" class="pp-primary-btn" id="st-add" title="Add a submittal that isn't tied to a portal job yet">+ Add row</button>
+    </div>
+
+    <p class="st-hint">
+        Every portal job with a PM shows up here automatically. <b>Kickoff</b> and <b>Need By</b> come from the portal — change them there.
+        Rows marked <span class="st-unlinked-tag">needs Job #</span> came from the old sheet: type the Job # to link them to their portal job.
+    </p>
+
+    <div class="st-table-wrap">
+        <table class="st-table" id="st-table">
+            <thead>
+                <tr>
+                    <th data-key="project_number" class="st-sortable">Job #</th>
+                    <th data-key="job_name" class="st-sortable">Job Name</th>
+                    <th data-key="pm" class="st-sortable">PM</th>
+                    <th data-key="person" class="st-sortable">Drafter</th>
+                    <th data-key="kickoff" class="st-sortable" title="From the portal">Kickoff</th>
+                    <th data-key="need_by" class="st-sortable" title="From the portal">Need By</th>
+                    <th data-key="start_date" class="st-sortable">CAD Start</th>
+                    <th data-key="days_to_start" class="st-sortable st-num" title="Kickoff → CAD start, days">Days to Start</th>
+                    <th data-key="completion_date" class="st-sortable">Completed</th>
+                    <th data-key="days_to_complete" class="st-sortable st-num" title="CAD start → completed, days">Days to Complete</th>
+                    <th data-key="revision_request_date" class="st-sortable">Rev. Requested</th>
+                    <th data-key="revised_submittal_date" class="st-sortable">Resubmitted</th>
+                    <th data-key="status" class="st-sortable">Status</th>
+                    <th data-key="days_until" class="st-sortable st-num" title="Days until Need By; negative = past due">Days Until Need By</th>
+                    <th>Notes</th>
+                    <th class="st-actions"></th>
+                </tr>
+            </thead>
+            <tbody id="st-tbody">
+                <tr><td colspan="16" class="st-empty">Loading…</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <datalist id="st-projects-list"></datalist>
+    <datalist id="st-people-list"></datalist>
+
+    <div id="st-toast" class="pp-toast" hidden></div>
+</div>
+<script type="module" src="src/utils/auto-update.js?v=20261023-1"></script>
+<script type="module" src="src/pages/submittal-tracker/submittal-tracker-page.js?v=20261130-1"></script>
+</body>
+</html>

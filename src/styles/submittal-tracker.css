@@ -1,0 +1,103 @@
+/* Submittal Tracker page */
+
+#st-app { min-height: 100vh; background: #f8fafc; }
+
+.st-title { font-size: 18px; margin: 0 0 0 12px; color: #0f172a; }
+
+.st-toolbar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+    padding: 10px 16px; background: #fff; border-bottom: 1px solid #e2e8f0;
+}
+.st-search {
+    min-width: 260px; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;
+}
+.st-ctl { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #334155; }
+.st-ctl select { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; background: #fff; }
+.st-check { cursor: pointer; }
+.st-spacer { flex: 1; }
+.st-count { font-size: 12px; color: #64748b; }
+
+.st-hint { margin: 8px 16px; font-size: 12px; color: #64748b; }
+.st-unlinked-tag {
+    display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: #fef3c7; color: #92400e;
+}
+
+.st-table-wrap { overflow: auto; padding: 0 16px 24px; }
+.st-table {
+    width: 100%; border-collapse: separate; border-spacing: 0; background: #fff;
+    border: 1px solid #e2e8f0; border-radius: 8px; font-size: 13px;
+}
+.st-table th, .st-table td {
+    padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: top; white-space: nowrap;
+}
+.st-table th {
+    position: sticky; top: 0; z-index: 1; background: #f1f5f9; color: #475569;
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em;
+}
+.st-table th.st-sortable { cursor: pointer; user-select: none; }
+.st-table th.st-sortable:hover { background: #e2e8f0; }
+.st-table th.st-sort-asc::after  { content: " \25B2"; font-size: 9px; }
+.st-table th.st-sort-desc::after { content: " \25BC"; font-size: 9px; }
+.st-table th.st-num, .st-table td.st-num { text-align: right; }
+.st-table tbody tr:last-child td { border-bottom: none; }
+.st-empty { text-align: center; color: #94a3b8; padding: 24px !important; }
+
+/* inputs inside cells */
+.st-table input[type="date"], .st-table input[type="text"], .st-table textarea {
+    font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid transparent; border-radius: 4px;
+    background: transparent; color: inherit; width: 100%; min-width: 0;
+}
+.st-table input[type="date"] { width: 118px; font-size: 12px; }
+.st-table input.st-in-job { width: 84px; font-weight: 600; }
+.st-table input.st-in-name { width: 170px; }
+.st-table input.st-in-person { width: 84px; }
+.st-table textarea.st-in-notes { width: 200px; min-height: 28px; resize: vertical; white-space: pre-wrap; }
+.st-print-only { display: none; }
+.st-table input:hover, .st-table textarea:hover { border-color: #cbd5e1; background: #fff; }
+.st-table input:focus, .st-table textarea:focus { outline: none; border-color: #2563eb; background: #fff; box-shadow: 0 0 0 2px rgba(37,99,235,.15); }
+.st-table input.st-invalid { border-color: #dc2626; background: #fef2f2; }
+
+.st-ro { color: #475569; }
+.st-manual { color: #92400e; font-style: italic; }
+.st-muted { color: #94a3b8; }
+.st-job { font-weight: 600; color: #0f172a; }
+
+/* row colors: Red = past Need By and not done; Yellow = revision requested; Blue = resubmitted; Green = complete */
+tr.st-row-overdue  td { background: #fee2e2; }
+tr.st-row-revreq   td { background: #fef9c3; }
+tr.st-row-resub    td { background: #dbeafe; }
+tr.st-row-complete td { background: #dcfce7; }
+
+.st-pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: #e2e8f0; color: #334155; white-space: nowrap;
+}
+.st-pill-not-started { background: #e2e8f0; color: #475569; }
+.st-pill-in-progress { background: #e0e7ff; color: #3730a3; }
+.st-pill-complete    { background: #bbf7d0; color: #166534; }
+.st-pill-revision-requested { background: #fde68a; color: #92400e; }
+.st-pill-revised-resubmitted { background: #bfdbfe; color: #1e40af; }
+
+.st-neg { color: #b91c1c; font-weight: 600; }
+
+.st-actions { width: 32px; }
+.st-del {
+    border: none; background: transparent; color: #94a3b8; cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 4px;
+}
+.st-del:hover { color: #b91c1c; background: #fee2e2; }
+
+@media print {
+    @page { size: landscape; margin: 10mm; }
+    .pp-header, .st-toolbar, .st-hint, .st-actions, .st-del, #st-toast { display: none !important; }
+    #st-app { background: #fff; }
+    .st-table-wrap { padding: 0; overflow: visible; }
+    .st-table { font-size: 10px; border: none; }
+    .st-table th { position: static; background: #f1f5f9 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .st-table td { -webkit-print-color-adjust: exact; print-color-adjust: exact; white-space: normal; }
+    .st-table input, .st-table textarea { display: none !important; }
+    .st-print-only { display: inline; white-space: pre-wrap; }
+    .st-notes-cell { min-width: 160px; }
+    .st-unlinked-tag { font-size: 9px; }
+    body::before { content: "Submittal Tracker — printed " attr(data-printed); display: block; font-size: 12px; font-weight: 600; margin: 0 0 6px; }
+}
