@@ -2979,9 +2979,12 @@ async function activateOptimizerTab() {
         needsSave.hidden = false;
         noCastings.hidden = true;
         editor.hidden = true;
+        renderOptNotes();
         return;
     }
     needsSave.hidden = true;
+    renderOptNotes();                                   // at once, with what is known ...
+    loadOptPhaseNotes().then(() => renderOptNotes());   // ... and again with the phases' notes as stored
 
     if (currentCastings.length === 0) {
         try { currentCastings = await loadCastings(currentProjectNumber); } catch (e) { /* ignore */ }
@@ -4089,7 +4092,113 @@ async function loadAllPhasesForProject() {
     }
 }
 
+// ---------- Optimizer Hours: the Notes box per PHASE (2026-11-30) ----------
+// On a phased job the Notes box of this tab belongs to the phase on screen (user 2026-11-30: "i need the notes box to
+// be per phase"); a job without phases keeps its one box (projects.optimizer_notes). Stored without SQL in the shared
+// settings table: key "optimizer_notes:<phaseId>", value { text, project_number }; no row = empty. Test copies use
+// their own keys so a try never reaches a real job. What a phased job had in its one box before stays where it is
+// (projects.optimizer_notes) and shows under the phase box for as long as it holds text - nothing is moved or deleted.
+const OPT_PHASE_NOTES_PREFIX = (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /\/Weekly-test\//i.test(location.pathname))
+    ? 'optimizer_notes_test:' : 'optimizer_notes:';
+let optPhaseNotes = new Map();          // phase id -> the text as stored
+let optPhaseNotesFor = null;            // the job the notes were read for (null = not read: the box stays closed to typing)
+let optPhaseNotesFailed = false;        // the last read failed
+const optPhaseNoteDraft = new Map();    // phase id -> { text, project } typed and not stored yet
+const optPhaseNoteTimers = new Map();   // phase id -> debounce handle
+
+function optPhaseNotesOn() { return !!(currentProjectNumber && currentPhasesEnabled && currentPhaseId && currentPhases.some(p => p.id === currentPhaseId)); }
+
+async function loadOptPhaseNotes() {
+    const pn = currentProjectNumber;
+    if (!pn || !currentPhasesEnabled || !currentPhases.length) return false;
+    try {
+        const got = await loadSettingRows(currentPhases.map(ph => OPT_PHASE_NOTES_PREFIX + ph.id), { strict: true });
+        if (currentProjectNumber !== pn) return false;
+        optPhaseNotes = new Map([...got].map(([k, v]) => [k.slice(OPT_PHASE_NOTES_PREFIX.length), String((v && v.text) || '')]));
+        optPhaseNotesFor = pn;
+        optPhaseNotesFailed = false;
+        return true;
+    } catch (e) {
+        logger.warn('[project-portal] the phase notes could not be read', e);
+        if (currentProjectNumber === pn) optPhaseNotesFailed = true;
+        return false;
+    }
+}
+
+/** Size a notes box to its text - now, and again once the tab has been laid out (a box measured while the panel is
+ *  still opening reads a height that is far too tall). */
+function optNotesGrow(el) {
+    const fit = () => { if (el.offsetParent !== null && el.clientWidth > 120) autoGrowTextarea(el); };
+    fit(); requestAnimationFrame(fit); setTimeout(fit, 350);
+}
+/** The Notes area of the Optimizer Hours tab: one box per job, or the phase's own box on a phased job. */
+function renderOptNotes() {
+    const phaseWrap = document.getElementById('pp-opt-phase-notes-wrap');
+    const ta = document.getElementById('pp-opt-phase-notes');
+    const jobWrap = document.getElementById('pp-opt-job-notes-wrap');
+    const jobTa = document.getElementById('pp-f-optimizer_notes');
+    const jobLabel = document.getElementById('pp-opt-job-notes-label');
+    if (!phaseWrap || !ta || !jobWrap || !jobTa || !jobLabel) return;
+    const on = optPhaseNotesOn();
+    phaseWrap.hidden = !on;
+    if (!on) {
+        jobWrap.hidden = false;
+        jobWrap.classList.remove('pp-opt-job-notes-old');
+        jobLabel.textContent = 'Notes';
+        optNotesGrow(jobTa);
+        return;
+    }
+    const pid = currentPhaseId;
+    const name = currentPhases.find(ph => ph.id === pid)?.phase_name || 'this phase';
+    document.getElementById('pp-opt-phase-notes-name').textContent = name;
+    const loaded = optPhaseNotesFor === currentProjectNumber;
+    ta.disabled = !loaded;
+    ta.placeholder = loaded ? `Notes for ${name} (hours / optimization)…`
+        : (optPhaseNotesFailed ? 'These notes could not be read just now. Open the tab again in a moment.' : 'Reading the notes…');
+    const want = optPhaseNoteDraft.has(pid) ? optPhaseNoteDraft.get(pid).text : (optPhaseNotes.get(pid) || '');
+    // never write over the box while it is being typed in for this same phase
+    if (ta.dataset.phaseId !== pid || document.activeElement !== ta) { if (ta.value !== want) ta.value = want; }
+    ta.dataset.phaseId = pid;
+    optNotesGrow(ta);
+    // what the job had in its one box before: kept in sight (and editable) until it is emptied
+    const keep = jobTa.value.trim() !== '' || document.activeElement === jobTa;
+    jobWrap.hidden = !keep;
+    jobWrap.classList.add('pp-opt-job-notes-old');
+    jobLabel.innerHTML = 'Earlier notes for the whole job <span class="pp-opt-phase-notes-sub">shown in every phase &middot; move what belongs to a phase into its box above</span>';
+    if (keep) optNotesGrow(jobTa);
+}
+
+function optPhaseNoteInput(ta) {
+    const pid = ta.dataset.phaseId;
+    if (!pid || ta.disabled) return;
+    autoGrowTextarea(ta);
+    optPhaseNoteDraft.set(pid, { text: ta.value, project: currentProjectNumber });
+    setProjectInfoStatus('saving');
+    if (optPhaseNoteTimers.has(pid)) clearTimeout(optPhaseNoteTimers.get(pid));
+    optPhaseNoteTimers.set(pid, setTimeout(() => saveOptPhaseNote(pid), 700));
+}
+
+/** Store what was typed for one phase (an emptied box = no row). The typing is kept if the save fails. */
+function saveOptPhaseNote(pid) {
+    if (optPhaseNoteTimers.has(pid)) { clearTimeout(optPhaseNoteTimers.get(pid)); optPhaseNoteTimers.delete(pid); }
+    const draft = optPhaseNoteDraft.get(pid);
+    if (!draft) return Promise.resolve();
+    const text = draft.text;
+    return trackSave((async () => {
+        try {
+            await setSettingRow(OPT_PHASE_NOTES_PREFIX + pid, text.trim() ? { text, project_number: draft.project || null } : null);
+            if (optPhaseNotesFor === draft.project) { if (text.trim()) optPhaseNotes.set(pid, text); else optPhaseNotes.delete(pid); }
+            if (optPhaseNoteDraft.get(pid) === draft) { optPhaseNoteDraft.delete(pid); setProjectInfoStatus('saved'); }
+        } catch (e) {
+            logger.error('[project-portal] phase notes not saved', e);
+            setProjectInfoStatus('error');
+            showToast('The phase notes could not be saved: ' + (e?.message || e) + '. They stay in the box - type again to retry.', 'error', 7000);
+        }
+    })());
+}
+
 function renderOptimizer() {
+    renderOptNotes();
     const mig = document.getElementById('pp-opt-migration'); if (mig) mig.hidden = !optScheduler || !isStagingTaskHoursMigrationPending();
     const sub = document.querySelector('[data-panel="optimizer"] .pp-opt-sub');
     if (sub) sub.textContent = optScheduler ? 'The days and tasks come from the Staging tab; enter the hours for each day here. The Plant Scheduler uses both.'
@@ -8294,6 +8403,7 @@ async function flushPendingSaves() {
         const row = document.querySelector(`.pp-inv-row[data-inventory-id="${itemId}"]`);
         if (row) saveInventoryItem(itemId, row.getAttribute('data-casting-id'));
     }
+    for (const pid of [...optPhaseNoteTimers.keys()]) saveOptPhaseNote(pid);
     if (savesInFlight.size) await Promise.allSettled([...savesInFlight]);
 }
 async function runLiveReload() {
@@ -11466,12 +11576,18 @@ function wireEvents() {
     // Tab-level notes textareas (Castings + Optimizer) live outside #pp-form,
     // so they need their own auto-save listener. Fields are still in FORM_FIELDS,
     // so populate/read pick them up.
-    document.querySelectorAll('.pp-tab-notes-textarea').forEach(el => {
+    document.querySelectorAll('.pp-tab-notes-textarea:not([data-own-save])').forEach(el => {
         el.addEventListener('input', () => {
             autoGrowTextarea(el);
             scheduleProjectInfoSave();
         });
     });
+    // Optimizer Hours, phased job: the Notes box of the phase on screen saves to its own row (2026-11-30)
+    const optPhaseTa = document.getElementById('pp-opt-phase-notes');
+    if (optPhaseTa) {
+        optPhaseTa.addEventListener('input', () => optPhaseNoteInput(optPhaseTa));
+        optPhaseTa.addEventListener('blur', () => { const pid = optPhaseTa.dataset.phaseId; if (pid && optPhaseNoteTimers.has(pid)) saveOptPhaseNote(pid); });
+    }
 
     // Castings: add
     document.getElementById('pp-cast-add-btn').addEventListener('click', handleAddCastingClick);
@@ -14147,6 +14263,8 @@ async function handleDeleteProjectPhase(phaseId) {
     if (!window.confirm(`Delete "${phase.phase_name}"?`)) return;
     try {
         await deletePhase(phaseId);
+        setSettingRow(OPT_PHASE_NOTES_PREFIX + phaseId, null).catch(() => { /* the row is read by nothing else */ });
+        optPhaseNotes.delete(phaseId); optPhaseNoteDraft.delete(phaseId);
         currentPhases = currentPhases.filter(p => p.id !== phaseId);
         if (currentPhaseId === phaseId) {
             currentPhaseId = null;
