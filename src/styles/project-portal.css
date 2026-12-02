@@ -7243,3 +7243,7 @@ body.pp-clay-zoom-open { overflow: hidden; }
 .pp-cast-dup-item b { color: #111827; }
 .pp-cast-dup-in { color: #b45309; font-size: 11px; }
 .pp-cast-dup-phase { font-weight: 600; }
+
+/* a tab named in two lines (2026-12-02): "Batch Tickets &" over "Mix/Finish/Seal Totals", the sidebar stays as wide */
+.pp-tab-two { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.pp-tab-sub { font-size: 11px; white-space: nowrap; letter-spacing: -0.01em; }
