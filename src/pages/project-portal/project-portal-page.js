@@ -119,7 +119,8 @@ import {
     DEPARTMENT_ORDER,
     DEPARTMENT_COLORS,
     normalizeDepartment,
-    normalizeDepartmentClass
+    normalizeDepartmentClass,
+    dunhamsCounterpart
 } from '../../config/department-config.js';
 import {
     loadClassroomTasks,
@@ -3568,7 +3569,9 @@ function buildStgScaffold() {
 
 /** The Task box of a staging day: one of the team's tasks (the Plant Scheduler shows this word). */
 function stgTaskSelectHtml(castNum, department, day, current) {
-    const opts = tasksForDepartment(department);
+    // A Cranbury section ('Seal (Cranbury)') offers the tasks of its plain-named counterpart (Seal). Only this
+    // dropdown: the Plant Scheduler's teams do not know the Cranbury shop (user 2026-12-03).
+    const opts = tasksForDepartment(dunhamsCounterpart(department));
     const cur = String(current || '').trim();
     if (!opts.length) return cur ? `<span class="pp-stg-task-fixed" title="Task">${escapeHtml(cur)}</span>` : '';
     const missing = !cur ? ' pp-stg-task-missing' : '';
