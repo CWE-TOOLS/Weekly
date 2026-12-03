@@ -682,6 +682,10 @@ export async function enrichTasksWithPieces(tasks) {
                             sizing
                         });
                         batchTotal += plan?.summary?.total || 0;
+                        // Jane Street page, "Extra Face Mix batch" ticked (2026-12-03): one more batch than the plan.
+                        // The tick rides in that page's stamp inside batch_assignments.
+                        if (plan?.summary?.total && Array.isArray(ticket.batchAssignments)
+                            && ticket.batchAssignments.some(a => a && a.meta === 'jane-street-batching-page' && a.extraFace)) batchTotal += 1;
                     }
                 } else if (projectLogs[0]) {
                     // No tickets yet — still show which color log the casting would use.
