@@ -130,7 +130,7 @@ import {
 } from '../../services/classroom-tasks-service.js';
 import { renderCastingLayout, computeLayoutRects, parseDimension, tableBlockRects, CASTING_AREAS } from './casting-layout.js?v=20261112-1';
 import { attachLayoutDrag } from './casting-layout-drag.js?v=20261120-1';
-import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted } from '../../utils/layout-days.js?v=20261120-7';
+import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab } from './jig-list.js?v=20261124-2';
 import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261119-1';
@@ -5492,7 +5492,7 @@ function invOutOfDatePrints(castingId, reprint = null) {
     const keep = new Map();
     for (const m of CI_DEPENDENT) {
         const r = msRow(castingId, m);
-        if (!r || r.status !== MS.ORANGE || r.note !== INV_CHANGED_NOTE) continue;
+        if (!r || r.status !== MS.ORANGE || !(r.note === INV_CHANGED_NOTE || (m === 'Batching Sheets' && batchDaysChanged(r.note).length))) continue;
         if (m === 'Batching Sheets' && reprint === 'same') continue;     // it turns green in a moment: its tickets come out the same
         keep.set(m, invBaselineIsAsPrinted(castingId, r));
     }
@@ -5707,15 +5707,29 @@ async function ciAdvance(castingId) {
 /** Batch tickets printed from this inventory went orange because of the edits: do their numbers really change?
  *  null = nothing to say (not printed, or orange for another reason); 'same' = the tickets come out the same and the
  *  colours are as printed; 'changed' = print them again. Special batching pages (Jane Street) are not compared yet. */
+// ---- A casting split over its cast days: only the days whose tickets change are printed again (2026-12-03) ----
+// user: "the batching only changed day 1 batching sheets. it should be able to tell the difference ... no need to
+// reprint both days if day 2's batching did not get affected". The verdict is still given when engineering presses
+// "Casting Inventory ready" (the tickets as printed against the inventory as it is now), but day by day: Batching
+// Sheets then reads "Batch tickets: Day 1 CHANGED, print again · Day 2 printed" and turns green once the changed
+// days are printed. Every day changes, or the days cannot be told apart: the whole casting, as before.
+const ciReprintDays = new Map();   // casting id -> { changed, needed } from the last check, until it is reported
 async function ciBatchReprintCheck(castingId) {
+    ciReprintDays.delete(castingId);
     const r = msRow(castingId, 'Batching Sheets');
-    if (!r || r.status !== MS.ORANGE || r.note !== INV_CHANGED_NOTE) return null;
+    const waiting = r && r.status === MS.ORANGE ? batchDaysChanged(r.note) : [];    // days already waiting for their reprint
+    if (!r || r.status !== MS.ORANGE || !(r.note === INV_CHANGED_NOTE || waiting.length)) return null;
     const bcBase = invBaselineColour(castingId);
-    if (!bcBase || bcBase !== invColourFingerprint(castingId)) return 'changed';   // colour changed, or an older lock with no colour record
-    if (getSpecialBatching(currentProjectNumber)) return specialReprintCheck(castingId);   // the Jane Street page compares its own tickets
+    const colourMoved = !bcBase || bcBase !== invColourFingerprint(castingId);      // colour changed, or an older lock with no colour record
+    const special = !!getSpecialBatching(currentProjectNumber);
+    if (colourMoved && (special || !bcBase)) return 'changed';
+    if (special) return specialReprintCheck(castingId);   // the Jane Street page compares its own tickets
     try { await ensureBatchTicketsLoaded(); } catch { return 'changed'; }
     await ensureCastDays();      // a split casting is compared day by day
-    return btReprintCheck(castingId) === 'same' ? 'same' : 'changed';
+    // a day that is still waiting for its reprint is never "the same": its paper is the old one whatever the ticket says now
+    const verdict = (colourMoved || waiting.length) ? 'changed' : (btReprintCheck(castingId) === 'same' ? 'same' : 'changed');
+    if (verdict === 'changed') { const days = btReprintDays(castingId, waiting, colourMoved); if (days) ciReprintDays.set(castingId, days); }
+    return verdict;
 }
 /** Special batching page (Jane Street): the embedded page compares its own tickets with the inventory as it is now.
  *  The frame is loaded when the tab was never opened; no answer within 15 s counts as "changed". */
@@ -5751,6 +5765,18 @@ function ciBatchReprintReport(castingId, verdict) {
         msSet(castingId, 'Batching Sheets', MS.GREEN, { note: null });   // the print stamp stays: the printed tickets are still right
         showToast(`${name}: the batch tickets come out the same — no need to print them again.`, 'success', 10000);
     } else {
+        const days = ciReprintDays.get(castingId);
+        ciReprintDays.delete(castingId);
+        if (days) {
+            // only these days are printed again; the others stay as printed
+            const ok = days.needed.filter(n => !days.changed.includes(n));
+            const list = (a) => a.map(n => 'Day ' + n).join(' and ');
+            msSet(castingId, 'Batching Sheets', MS.ORANGE, { note: batchDaysNote(ok, days.needed, days.changed) });
+            showToast(`${name}: the batch tickets of ${list(days.changed)} change — print ${days.changed.length === 1 ? 'that day' : 'those days'} again. ${list(ok)} ${ok.length === 1 ? 'comes' : 'come'} out the same: no need to print ${ok.length === 1 ? 'it' : 'them'} again.`, 'warning', 14000);
+            return;
+        }
+        // every day now (it may have been waiting for some days only)
+        if (msRow(castingId, 'Batching Sheets')?.note !== INV_CHANGED_NOTE) msSet(castingId, 'Batching Sheets', MS.ORANGE, { note: INV_CHANGED_NOTE });
         showToast(`${name}: the batch tickets change — print them again (Batching Sheets stays orange on the board until you do).`, 'warning', 10000);
     }
 }
@@ -5815,7 +5841,7 @@ async function printGate(castingIds, milestone) {
 }
 window.__ppMilestones = { printGate, stampPrinted, markWorking, topOffset: msTopOffset, on: msOn, setJigCasting: (id) => { msJigCastingId = id; updateMsFloat(); } };
 // Read-only hooks for checking the batch-ticket comparison from the console (nothing here saves).
-window.__ppBatchCheck = { reprint: btReprintCheck, signature: btPlanSignature, banner: renderBatchStaleBanner, tickets: getBatchTicketList, inventory: getInventoryFor, castings: () => currentCastings, load: ensureBatchTicketsLoaded };
+window.__ppBatchCheck = { reprint: btReprintCheck, reprintDays: btReprintDays, signature: btPlanSignature, banner: renderBatchStaleBanner, tickets: getBatchTicketList, inventory: getInventoryFor, castings: () => currentCastings, load: ensureBatchTicketsLoaded };
 
 // ---- The floating "Releasability Board" box (bottom right) — what the current tab drives.
 function msDot(status) { return `<span class="pp-ms-dot pp-ms-${status}"${status === MS.NA ? ' title="N/A"' : ''}></span>`; }
@@ -12794,6 +12820,32 @@ function btReprintCheck(castingId) {
     }
     return seen ? 'same' : 'none';
 }
+/** A split casting whose tickets change (2026-12-03): which cast days have to be printed again? A day is as printed
+ *  when every batched ticket of it comes out the same from the inventory as it is now and every colour that casts on
+ *  it has its ticket. `waiting` = days already waiting for their reprint. `colourMoved` = the casting's colours
+ *  changed: a left-over ticket then counts against its day (otherwise it decides nothing, as in btReprintCheck).
+ *  Returns { changed, needed }, or null when the days cannot be told apart (not split, every day changes, none does):
+ *  the whole casting is printed again, as before. */
+function btReprintDays(castingId, waiting = [], colourMoved = false) {
+    const casting = currentCastings.find(c => c.id === castingId), info = btDays(castingId);
+    if (!casting || !info) return null;
+    const needed = info.totals.map((t, i) => (t.pcs > 0 ? i + 1 : 0)).filter(Boolean);
+    const list = getBatchTicketList(castingId);
+    const blank = (t) => t.cuFt === null || t.cuFt === undefined || String(t.cuFt).trim() === '';
+    const changed = needed.filter(n => {
+        if (waiting.includes(n)) return true;
+        const mine = list.filter(t => btDayOf(t) === n);
+        if (!mine.some(t => !blank(t))) return true;                       // nothing batched on this day
+        const colours = btDayColorIds(castingId, n);
+        return mine.some(t => {
+            if (blank(t)) return colours.includes(t.colorLogId);          // a colour casts on this day and has no ticket
+            if (btLeftOver(castingId, t)) return colourMoved;
+            const tot = batchInventoryTotals(castingId, t);
+            return !tot || !tot.cuFtComplete || !tot.ffComplete || !btTicketSameAsInventory(casting, t, tot);
+        });
+    });
+    return (changed.length && changed.length < needed.length) ? { changed, needed } : null;
+}
 async function ensureBatchTicketsLoaded() {
     await ensureBatchRules();   // whoever compares or prints tickets plans them with the job's own batching rules
     if (batchTicketsLoadedFor === currentProjectNumber) return;
@@ -16856,21 +16908,29 @@ function pickBatchPrintDays(castingId) {
         byDay.set(d, o);
     }
     // what the Releasability Board has for each day so far
-    let before = null;
+    let before = null, changedDays = [];
     if (msOn()) {
-        const note = batchDaysStamp(dayNs, [], msRow(castingId, 'Batching Sheets'), dayNs.filter(n => !byDay.has(n)));
+        const row = msRow(castingId, 'Batching Sheets');
+        const note = batchDaysStamp(dayNs, [], row, dayNs.filter(n => !byDay.has(n)));
         before = note ? batchDaysPrinted(note) : dayNs;
+        // printed, then the Casting Inventory changed the tickets: of every day, or of the days the note names (2026-12-03)
+        const out = row && row.status === MS.ORANGE ? (row.note === INV_CHANGED_NOTE ? dayNs : batchDaysChanged(row.note)) : [];
+        changedDays = out.filter(n => byDay.has(n) && !before.includes(n));
     }
+    // some days changed and the others are still as printed: only the changed days are ticked to start with
+    const stillRight = changedDays.length ? dayNs.filter(n => byDay.has(n) && before && before.includes(n)) : [];
+    const dayList = (a) => a.map(n => 'Day ' + n).join(' and ');
     const rows = dayNs.map(n => {
         const o = byDay.get(n), pcs = info.totals[n - 1].pcs;
         const what = o
             ? `${pcs} pc${pcs === 1 ? '' : 's'} \u00b7 ${o.colors > 1 ? o.colors + ' colors \u00b7 ' : ''}${o.batches} batch${o.batches === 1 ? '' : 'es'}`
             : `${pcs} pc${pcs === 1 ? '' : 's'} \u00b7 no batch ticket yet (nothing imported on this day)`;
         const state = !o || !before ? '' : before.includes(n)
-            ? '<span class="pp-bt-days-state pp-bt-days-state-done">printed before</span>'
+            ? `<span class="pp-bt-days-state pp-bt-days-state-done">${stillRight.length ? 'still right, no reprint' : 'printed before'}</span>`
+            : changedDays.includes(n) ? '<span class="pp-bt-days-state pp-bt-days-state-changed">changed, print again</span>'
             : '<span class="pp-bt-days-state">not printed yet</span>';
         return `<label class="pp-bt-days-row${o ? '' : ' pp-bt-days-row-off'}">
-                <input type="checkbox" data-bt-print-day="${n}"${o ? ' checked' : ' disabled'}>
+                <input type="checkbox" data-bt-print-day="${n}"${!o ? ' disabled' : stillRight.includes(n) ? '' : ' checked'}>
                 <span class="pp-bt-days-name">Day ${n}</span>
                 <span class="pp-bt-days-date">${escapeHtml(info.dates[n - 1] ? shortDay(info.dates[n - 1]) : '')}</span>
                 <span class="pp-bt-days-what">${escapeHtml(what)}</span>${state}
@@ -16884,7 +16944,9 @@ function pickBatchPrintDays(castingId) {
         el.innerHTML = `<div class="pp-modal pp-bt-days-modal" role="dialog" aria-modal="true" aria-labelledby="pp-bt-days-title">
             <div class="pp-modal-header"><h2 id="pp-bt-days-title">Print batch tickets \u2014 Cast ${escapeHtml(String(casting.casting_number || ''))}</h2><button type="button" class="pp-modal-close" data-bt-days="cancel" aria-label="Close">&times;</button></div>
             <div class="pp-modal-body">
-                <p class="pp-bt-days-hint">This casting casts over ${dayNs.length} days. Every day is ticked. Untick a day to leave it out, for example when reprinting one day only.</p>
+                <p class="pp-bt-days-hint">${stillRight.length
+                    ? `The Casting Inventory changed after these tickets were printed. Only ${escapeHtml(dayList(changedDays))} ${changedDays.length === 1 ? 'is' : 'are'} affected, so only ${changedDays.length === 1 ? 'that day is' : 'those days are'} ticked. ${escapeHtml(dayList(stillRight))} still ${stillRight.length === 1 ? 'prints' : 'print'} the same: tick ${stillRight.length === 1 ? 'it' : 'them'} only if you want another copy.`
+                    : `This casting casts over ${dayNs.length} days. Every day is ticked. Untick a day to leave it out, for example when reprinting one day only.`}</p>
                 <div class="pp-bt-days-list">${rows}</div>
                 <p class="pp-bt-days-foot" data-bt-days-foot></p>
                 <div class="pp-modal-actions">
@@ -16906,6 +16968,7 @@ function pickBatchPrintDays(castingId) {
             foot.textContent = !t.length ? 'Tick at least one day.'
                 : !msOn() ? ''
                 : left.length ? `Releasability Board: Batching Sheets stays orange until Day ${left.join(' and Day ')} ${left.length === 1 ? 'is' : 'are'} printed too.`
+                : (stillRight.length && stillRight.some(n => !t.includes(n))) ? `Releasability Board: Batching Sheets turns green. ${dayList(stillRight.filter(n => !t.includes(n)))} did not change, no need to print ${stillRight.filter(n => !t.includes(n)).length === 1 ? 'it' : 'them'} again.`
                 : 'Releasability Board: Batching Sheets turns green, every day is printed.';
             foot.classList.toggle('pp-bt-days-foot-warn', !t.length || left.length > 0);
         };
