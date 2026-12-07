@@ -150,6 +150,7 @@ import {
     deleteLayoutPosition,
 } from '../../services/casting-layout-service.js';
 import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from '../../services/supabase-service.js';
+import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261207-4';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
 import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261207-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
@@ -617,6 +618,7 @@ async function showFormView(projectNumber, draftOverrides = null) {
     window.__portalProject = currentProjectNumber;
     document.getElementById('pp-list-view').hidden = true;
     document.getElementById('pp-form-view').hidden = false;
+    { const subView = document.getElementById('pp-submittals-view'); if (subView) subView.hidden = true; }
     requestAnimationFrame(updateMsFloat);
     const memosView = document.getElementById('pp-memos-view');
     if (memosView) memosView.hidden = true;
@@ -8733,6 +8735,11 @@ async function handleLiveRefresh(last, payloads) {
     }
     if (!tables.size && !milestones) return;
 
+    // Submittal Tracker on screen: its own lines, or a job's PM / dates on Project Info, changed elsewhere.
+    if (!currentProjectNumber && currentFolderTab === 'submittals') {
+        if (tables.has('submittal_tracker') || tables.has('projects')) { try { await submittalsLiveReload(); } catch (e) { logger.warn('[live] submittals reload failed', e); } }
+        return;
+    }
     // List view: only the project list can change.
     if (!currentProjectNumber) {
         if (tables.has('projects') || tables.has('project_phases') || tables.has('project_castings')) {
@@ -10497,10 +10504,43 @@ function setJobMemoStatus(state) {
     else { el.textContent = ''; el.className = 'pp-jm-save-status'; }
 }
 
+// ---------- Submittal Tracker (folder tab beside Project Portal, user 2026-12-07) ----------
+// PM, job number / name, need-by and kick-off come from each job's Project Info; the PM types the rest
+// (src/pages/project-portal/submittal-tracker-view.js).
+async function showSubmittalsView() {
+    if (currentTab === 'castings' && invEdits.size && currentProjectNumber) { openInvReviewModal(() => showSubmittalsView()); return; }
+    if (colorLogSaveTimer) {
+        clearTimeout(colorLogSaveTimer);
+        colorLogSaveTimer = null;
+        try { await saveColorLogNow(); } catch (e) { /* logged */ }
+    }
+    await flushAllBatchTicketSaves();
+    await flushAllJobMemoSaves();
+
+    currentProjectNumber = null;
+    window.__portalProject = null;
+    setProjectInUrl(null);
+    setTabInUrl(null);
+
+    document.getElementById('pp-list-view').hidden = true;
+    document.getElementById('pp-form-view').hidden = true;
+    updateFloats();
+    renderClayFloat();
+    const memosViewST = document.getElementById('pp-memos-view');
+    if (memosViewST) memosViewST.hidden = true;
+    const scViewST = document.getElementById('pp-standards-view');
+    if (scViewST) scViewST.hidden = true;
+    setFolderTabActive('submittals');
+
+    await loadAndRenderSubmittals();
+}
+
 // ---------- Recent Memos (cross-project feed) ----------
 
 function setFolderTabActive(name) {
     currentFolderTab = name;
+    const subView = document.getElementById('pp-submittals-view');
+    if (subView) subView.hidden = name !== 'submittals';   // the Submittal Tracker shows only under its own tab
     document.querySelectorAll('[data-folder-tab]').forEach(t => {
         const active = t.dataset.folderTab === name;
         t.classList.toggle('pp-folder-tab-active', active);
@@ -10747,6 +10787,8 @@ function wireEvents() {
     document.getElementById('pp-back-list-btn').addEventListener('click', () => {
         if (currentFolderTab === 'recent-memos') {
             showRecentMemosView();
+        } else if (currentFolderTab === 'submittals') {
+            showSubmittalsView();
         } else {
             showListView();
         }
@@ -10762,9 +10804,13 @@ function wireEvents() {
                 showRecentMemosView();
             } else if (which === 'standard-colors') {
                 showStandardColorsView();
+            } else if (which === 'submittals') {
+                showSubmittalsView();
             }
         });
     });
+    // Submittal Tracker: a job name opens the job; "Back to list" then returns to the tracker.
+    initSubmittalTracker({ openProject: (num) => showFormView(num), showToast });
 
     // Standard Colors tab wiring (sidebar list, search, new, editor).
     initStandardColorsEvents();
@@ -17629,6 +17675,12 @@ async function init() {
     const urlProject = getProjectFromUrl();
     const urlTab     = getTabFromUrl();
     const urlView    = getViewFromUrl();
+
+    if (urlView === 'submittals' && urlProject === null) {
+        loadAllData().catch(err => logger.warn(err));
+        await showSubmittalsView();
+        return;
+    }
 
     // Recent Memos cross-project view takes precedence if explicitly requested.
     if (urlView === 'recent-memos' && urlProject === null) {

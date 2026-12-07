@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="src/styles/variables.css">
     <link rel="stylesheet" href="src/styles/base.css">
     <link rel="stylesheet" href="src/styles/buttons.css">
-    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261207-1">
+    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261207-4">
 
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 </head>
@@ -29,6 +29,7 @@
                 </a>
                 <div class="pp-folder-tabs" role="tablist" aria-label="Portal sections">
                     <div class="pp-folder-tab pp-folder-tab-active" role="tab" aria-selected="true" data-folder-tab="projects">Project Portal</div>
+                    <div class="pp-folder-tab" role="tab" aria-selected="false" data-folder-tab="submittals">Submittal Tracker</div>
                     <div class="pp-folder-tab" role="tab" aria-selected="false" data-folder-tab="recent-memos">Recent Memos</div>
                     <div class="pp-folder-tab" role="tab" aria-selected="false" data-folder-tab="standard-colors">Standard Colors</div>
                     <div class="pp-folder-tab pp-folder-tab-disabled" role="tab" aria-disabled="true" title="Coming soon">Shipping Log</div>
@@ -96,6 +97,31 @@
                     No memos yet across any project.
                 </div>
                 <div id="pp-rm-list" class="pp-jm-list"></div>
+            </div>
+        </section>
+
+        <!-- SUBMITTAL TRACKER VIEW (2026-12-07): PM / job / need-by / kick-off come from Project Info, the rest is typed here -->
+        <section id="pp-submittals-view" class="pp-view" hidden>
+            <div class="pp-list-controls pp-sub-controls">
+                <div class="pp-search-wrap">
+                    <svg class="pp-search-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="11" cy="11" r="8"/>
+                        <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
+                    <input type="text" id="pp-sub-search" placeholder="Search job, PM, status or notes..." autocomplete="off" />
+                </div>
+                <select id="pp-sub-pm" class="pp-sub-select" aria-label="Show one PM"></select>
+                <select id="pp-sub-status" class="pp-sub-select" aria-label="Show one status"></select>
+                <select id="pp-sub-add" class="pp-sub-select pp-sub-add" aria-label="Add a job to the tracker"></select>
+                <span id="pp-sub-count" class="pp-rm-count"></span>
+            </div>
+            <p class="pp-sub-hint">PM, job, need-by date and kick-off date come from each job's Project Info &mdash; change them there (click the job name). Type the start, completion and revision dates and the notes here; the day counts and the status work themselves out. New jobs created in the portal show up here by themselves.</p>
+            <div class="pp-sub-wrap">
+                <table class="pp-sub-table">
+                    <thead id="pp-sub-head"></thead>
+                    <tbody id="pp-sub-body"></tbody>
+                </table>
+                <div id="pp-sub-empty" class="pp-jm-empty" hidden></div>
             </div>
         </section>
 
@@ -1311,7 +1337,7 @@
         <div id="pp-toast" class="pp-toast" hidden></div>
     </div>
 
-    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261207-2"></script>
+    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261207-4"></script>
     <script type="module" src="src/utils/auto-update.js?v=20261023-1"></script>
 </body>
 </html>
