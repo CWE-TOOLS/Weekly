@@ -2541,14 +2541,14 @@ async function handleSaveCastingNow(id) {
     }
 }
 
-// ---- Casting description on the Optimizer Hours card (2026-12-08) ----
-// The same project_castings.description the Casting Inventory card holds: typed in either place, the other follows.
+// ---- Casting description on the Optimizer Hours card and the Staging header (2026-12-08) ----
+// The same project_castings.description the Casting Inventory card holds: typed in any of the three, the others follow.
 // This save sends the description ONLY (never the cast number), and puts the saved text into the other box, because
 // the Casting Inventory card saves its number and description together from what its boxes show.
 const optCastDescPending = new Map();   // casting id -> { timer, value } typed on the Optimizer card, not yet saved
 function castingDescSync(id, text, from) {
     const boxes = [document.querySelector(`.pp-cast-card[data-casting-id="${CSS.escape(id)}"] .pp-cast-card-header input[data-field="description"]`),
-        ...document.querySelectorAll(`#pp-opt-columns input[data-action="casting-desc"][data-casting-id="${CSS.escape(id)}"]`)];
+        ...document.querySelectorAll(`#pp-opt-columns input[data-action="casting-desc"][data-casting-id="${CSS.escape(id)}"], #pp-stg-columns input[data-action="casting-desc"][data-casting-id="${CSS.escape(id)}"]`)];
     for (const el of boxes) if (el && el !== from && el !== document.activeElement && el.value !== text) el.value = text;
 }
 function scheduleOptCastingDesc(id, value) {
@@ -2566,12 +2566,11 @@ function saveOptCastingDesc(id) {
 async function saveOptCastingDescNow(id, desc) {
     const c = currentCastings.find(x => x.id === id);
     if (!c || desc === String(c.description || '').trim()) return;
-    const box = document.querySelector(`#pp-opt-columns input[data-action="casting-desc"][data-casting-id="${CSS.escape(id)}"]`);
     try {
         const updated = await updateCasting(id, { description: desc });
         const idx = currentCastings.findIndex(x => x.id === id);
         if (updated && idx !== -1) currentCastings[idx] = updated;
-        castingDescSync(id, desc, box);
+        castingDescSync(id, desc, null);   // the box being typed in is skipped (it has the focus)
     } catch (err) {
         logger.error('[project-portal] save casting description (optimizer) failed:', err);
         showToast('The description was not saved: ' + (err.message || err), 'error');
@@ -3856,6 +3855,7 @@ function renderStgColumn(casting) {
                         </svg>
                     </button>
                 </div>
+                <input type="text" class="pp-opt-col-desc" data-action="casting-desc" data-casting-id="${escapeAttr(casting.id)}" value="${escapeAttr(casting.description || '')}" placeholder="(no description)" aria-label="Description of Cast ${escapeAttr(castNum)}" title="Casting description \u2014 the same one as on the Casting Inventory card and the Optimizer Hours card. Change it in any of the three; the others follow." />
             </div>
             <div class="pp-opt-deptgrid" data-casting-number="${escapeAttr(castNum)}">
                 ${sectionsHtml}
@@ -12017,10 +12017,18 @@ function wireEvents() {
             }
         });
         stgColumns.addEventListener('input', (e) => {
+            const cdesc = e.target.closest('input[data-action="casting-desc"]');   // the casting's description (same value as on the inventory + Optimizer cards)
+            if (cdesc) { scheduleOptCastingDesc(cdesc.dataset.castingId, cdesc.value); return; }
             const ta = e.target.closest('textarea[data-action="grid-desc"]');
             if (!ta) return;
             autoGrowTextarea(ta);
             scheduleStagingGridSave(ta.dataset.castingNumber, ta.dataset.department, parseInt(ta.dataset.day, 10), ta.value);
+        });
+        stgColumns.addEventListener('focusout', (e) => {
+            if (e.target.matches?.('input[data-action="casting-desc"]')) saveOptCastingDesc(e.target.dataset.castingId);   // saved on leaving the box
+        });
+        stgColumns.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && e.target.matches?.('input[data-action="casting-desc"]')) { e.preventDefault(); e.target.blur(); }
         });
         stgColumns.addEventListener('change', (e) => {
             const task = e.target.closest('select[data-action="grid-task"]');
