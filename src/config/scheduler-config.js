@@ -37,7 +37,7 @@ export const DEPT_KEYS = DEPARTMENTS.map(d => d.key);
 /**
  * Task code -> the teams that may do it (first = default). The user's list (2026-10-20), nothing else is allowed:
  *   CNC = CNC · Parts = PARTS, PARTS/FO · FO = FO · Cast = CAST · DM = DM · F = G/F, GOF, WASH, ACID, TU
- *   Seal = SEAL, TU, PAINT · Crate = BUILD, LOAD, RACK · Spec = AZEK, STRIP, TU, RACK, DRY/RACK, DRILL, LOAD, BUILD, CLEAN RUBBER, PAN, REBAR (2026-12-03)
+ *   Seal = SEAL, TU, PAINT · Crate = BUILD, LOAD, RACK · Spec = AZEK, STRIP, TU, RACK, DRY/RACK, DRILL, LOAD, BUILD, CLEAN RUBBER, PAN, REBAR (2026-12-03), TRANSPORT C (2026-12-08)
  *   Ship = SHIP (confirmed 2026-10-20)
  */
 export const TASKS = {
@@ -65,6 +65,7 @@ export const TASKS = {
     'CLEAN RUBBER': ['Spec'],
     PAN:        ['Spec'],
     REBAR:      ['Spec'],          // user 2026-12-03
+    'TRANSPORT C': ['Spec'],       // user 2026-12-08
     SHIP:       ['Ship']
 };
 export const TASK_CODES = Object.keys(TASKS);
