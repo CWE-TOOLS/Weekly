@@ -2529,6 +2529,7 @@ async function handleSaveCastingNow(id) {
         if (updated) {
             const idx = currentCastings.findIndex(c => c.id === id);
             if (idx !== -1) currentCastings[idx] = updated;
+            castingDescSync(id, desc, descInput);   // the Optimizer Hours card shows the same description
         }
         numInput.classList.remove('pp-cast-num-conflict'); numInput.removeAttribute('title');
         castNumConflictShown.delete(id);
@@ -2537,6 +2538,43 @@ async function handleSaveCastingNow(id) {
         logger.error('[project-portal] save casting failed:', err);
         if (err.code === '23505') { castNumberConflict(id, numInput, num); return; }   // a number another casting already has
         showToast('Save failed: ' + (err.message || err), 'error');
+    }
+}
+
+// ---- Casting description on the Optimizer Hours card (2026-12-08) ----
+// The same project_castings.description the Casting Inventory card holds: typed in either place, the other follows.
+// This save sends the description ONLY (never the cast number), and puts the saved text into the other box, because
+// the Casting Inventory card saves its number and description together from what its boxes show.
+const optCastDescPending = new Map();   // casting id -> { timer, value } typed on the Optimizer card, not yet saved
+function castingDescSync(id, text, from) {
+    const boxes = [document.querySelector(`.pp-cast-card[data-casting-id="${CSS.escape(id)}"] .pp-cast-card-header input[data-field="description"]`),
+        ...document.querySelectorAll(`#pp-opt-columns input[data-action="casting-desc"][data-casting-id="${CSS.escape(id)}"]`)];
+    for (const el of boxes) if (el && el !== from && el !== document.activeElement && el.value !== text) el.value = text;
+}
+function scheduleOptCastingDesc(id, value) {
+    if (!id) return;
+    const prev = optCastDescPending.get(id);
+    if (prev) clearTimeout(prev.timer);
+    optCastDescPending.set(id, { value, timer: setTimeout(() => saveOptCastingDesc(id), 600) });
+}
+function saveOptCastingDesc(id) {
+    const p = optCastDescPending.get(id);
+    if (!p) return Promise.resolve();
+    clearTimeout(p.timer); optCastDescPending.delete(id);
+    return trackSave(saveOptCastingDescNow(id, String(p.value || '').trim()));
+}
+async function saveOptCastingDescNow(id, desc) {
+    const c = currentCastings.find(x => x.id === id);
+    if (!c || desc === String(c.description || '').trim()) return;
+    const box = document.querySelector(`#pp-opt-columns input[data-action="casting-desc"][data-casting-id="${CSS.escape(id)}"]`);
+    try {
+        const updated = await updateCasting(id, { description: desc });
+        const idx = currentCastings.findIndex(x => x.id === id);
+        if (updated && idx !== -1) currentCastings[idx] = updated;
+        castingDescSync(id, desc, box);
+    } catch (err) {
+        logger.error('[project-portal] save casting description (optimizer) failed:', err);
+        showToast('The description was not saved: ' + (err.message || err), 'error');
     }
 }
 
@@ -4823,6 +4861,7 @@ function renderOptColumn(casting) {
                     </button>
                 </div>
                 ${optMsCellHtml(casting.id)}
+                <input type="text" class="pp-opt-col-desc" data-action="casting-desc" data-casting-id="${escapeAttr(casting.id)}" value="${escapeAttr(casting.description || '')}" placeholder="(no description)" aria-label="Description of Cast ${escapeAttr(casting.casting_number || '')}" title="Casting description \u2014 the same one as on the Casting Inventory card. Change it here or there; the other follows." />
                 ${optReadyHtml(casting.id)}
             </div>
             ${!optScheduler ? `<div class="pp-opt-cards" data-casting-id="${escapeAttr(casting.id)}">
@@ -9154,6 +9193,7 @@ async function flushPendingSaves() {
         if (row) saveInventoryItem(itemId, row.getAttribute('data-casting-id'));
     }
     for (const pid of [...optPhaseNoteTimers.keys()]) saveOptPhaseNote(pid);
+    for (const cid of [...optCastDescPending.keys()]) saveOptCastingDesc(cid);
     if (savesInFlight.size) await Promise.allSettled([...savesInFlight]);
 }
 async function runLiveReload() {
@@ -11753,6 +11793,8 @@ function wireEvents() {
         const inp = e.target.closest('input[data-action="staged-hours"]');
         if (inp && inp.dataset.past) { const cur = currentStagingDescriptions.get(`${inp.dataset.castingNumber}|${inp.dataset.department}|${inp.dataset.day}`); inp.value = cur && cur.hours != null ? String(cur.hours) : ''; showToast('That day already happened on the Plant Scheduler — its hours are locked. Only today and later days can be changed.', 'error'); return; }
         if (inp) { scheduleOptHoursSave(inp.dataset.castingNumber, inp.dataset.department, parseInt(inp.dataset.day, 10), inp.value); return; }
+        const cdesc = e.target.closest('input[data-action="casting-desc"]');
+        if (cdesc) { scheduleOptCastingDesc(cdesc.dataset.castingId, cdesc.value); return; }
         const bud = e.target.closest('input[data-action="casting-budget"]');
         if (bud) handleCastingBudget(bud.dataset.castingId, bud.value);
     });
@@ -11875,9 +11917,13 @@ function wireEvents() {
             handleRenamePhase(card.dataset.castingId, card.dataset.phaseId, e.target.value);
         }
     });
+    optColumns.addEventListener('focusout', (e) => {
+        if (e.target.matches?.('input[data-action="casting-desc"]')) saveOptCastingDesc(e.target.dataset.castingId);   // saved on leaving the box
+    });
     optColumns.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
         const input = e.target;
+        if (input.matches('input[data-action="casting-desc"]')) { e.preventDefault(); input.blur(); return; }
         if (input.matches('input[data-action="rename"]')) {
             e.preventDefault();
             input.blur(); // triggers change → handleRenamePhase
