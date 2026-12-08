@@ -143,7 +143,7 @@ import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows,
 import { loadMilestonesForProject, saveMilestone, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js';
 import { loadJigListsForProject as loadJigListsForScrim, scrimForInventory, scrimForCastings } from '../../services/jig-list-service.js?v=20261124-2';
 import { loadReadyFlags, setReadyFlag, loadSettingRows, setSettingRow, loadScheduleForCastings, OPT_SCHEDULER_PREFIX } from '../../services/schedule-service.js?v=20261120-1';
-import { tasksForDepartment, teamOfDepartment, taskForPhase, STAGING_NAME_OF_TEAM, REVENUE_PER_HOUR } from '../../config/scheduler-config.js?v=20261208-8';
+import { tasksForDepartment, teamOfDepartment, taskForPhase, taskLabel, STAGING_NAME_OF_TEAM, REVENUE_PER_HOUR } from '../../config/scheduler-config.js?v=20261208-9';
 import {
     loadLayoutPositions,
     snapshotLayout,
@@ -3301,7 +3301,7 @@ function renderOptStagedGrid(casting) {
             const lockTip = pastOn ? `Scheduled on ${pastOn} — already happened. Hours can only be changed for today and later days.` : '';
             rows.push(`<div class="pp-opt-stg-row${pastOn ? ' pp-opt-stg-row-past' : ''}"${pastOn ? ` title="${escapeAttr(lockTip)}"` : ''}>
                 <span class="pp-opt-day-label">Day ${d}${pastOn ? ' <span class="pp-opt-past-lock" aria-label="locked">&#128274;</span>' : ''}</span>
-                <span class="pp-opt-stg-task${task ? '' : ' pp-opt-stg-task-missing'}" title="${pastOn ? escapeAttr(lockTip) : task ? 'Task from the Staging tab' : 'No task picked on the Staging tab yet'}">${task ? escapeHtml(task.toLowerCase()) : '— no task —'}</span>
+                <span class="pp-opt-stg-task${task ? '' : ' pp-opt-stg-task-missing'}" title="${pastOn ? escapeAttr(lockTip) : task ? 'Task from the Staging tab' : 'No task picked on the Staging tab yet'}">${task ? escapeHtml(taskLabel(task)) : '— no task —'}</span>
                 <input type="number" min="0" step="1" class="pp-opt-card-hours${pastOn ? ' pp-opt-card-hours-past' : ''}" data-action="staged-hours" data-casting-number="${escapeAttr(castNum)}" data-department="${escapeAttr(sec.department)}" data-day="${d}" value="${escapeAttr(hours)}" placeholder="0"${pastOn ? ' readonly data-past="1"' : ''} title="${escapeAttr(pastOn ? lockTip : (entry.description || '').trim() || 'Hours for this day')}" />
                 <span class="pp-opt-card-hours-label">hrs</span>
             </div>`);
@@ -3694,10 +3694,10 @@ function stgTaskSelectHtml(castNum, department, day, current) {
     const cur = String(current || '').trim();
     if (!opts.length) return cur ? `<span class="pp-stg-task-fixed" title="Task">${escapeHtml(cur)}</span>` : '';
     const missing = !cur ? ' pp-stg-task-missing' : '';
-    const extra = cur && !opts.includes(cur) ? `<option value="${escapeAttr(cur)}" selected>${escapeHtml(cur)}</option>` : '';
+    const extra = cur && !opts.includes(cur) ? `<option value="${escapeAttr(cur)}" selected>${escapeHtml(taskLabel(cur))}</option>` : '';
     return `<select class="pp-stg-task${missing}" data-action="grid-task" data-casting-number="${escapeAttr(castNum)}" data-department="${escapeAttr(department)}" data-day="${day}" title="${cur ? 'Task for this day (shown on the Plant Scheduler)' : 'No task picked yet — pick the task for this day'}">
         <option value=""${cur ? '' : ' selected'}>— task —</option>${extra}
-        ${opts.map(o => `<option value="${escapeAttr(o)}"${o === cur ? ' selected' : ''}>${escapeHtml(o.toLowerCase())}</option>`).join('')}
+        ${opts.map(o => `<option value="${escapeAttr(o)}"${o === cur ? ' selected' : ''}>${escapeHtml(taskLabel(o))}</option>`).join('')}
     </select>`;
 }
 async function handleSaveStagingTask(castNum, dept, day, taskName) {
@@ -17470,7 +17470,7 @@ function buildOptPrintPage(casting, phases, projectNumber, projectName) {
 
     const stagedCells = optScheduler ? optStagedCells(String(num)).filter(c => c.hours != null || c.taskName) : [];
     if (stagedCells.some(c => Number(c.hours) > 0)) {
-        phases = stagedCells.map(c => ({ phase_name: `${c.department} · Day ${c.day}${c.taskName ? ' · ' + c.taskName.toLowerCase() : ''}`, hours: Number(c.hours) || 0, description: c.description }));
+        phases = stagedCells.map(c => ({ phase_name: `${c.department} · Day ${c.day}${c.taskName ? ' · ' + taskLabel(c.taskName) : ''}`, hours: Number(c.hours) || 0, description: c.description }));
     }
     const total = phases.reduce((s, p) => s + (typeof p.hours === 'number' ? p.hours : 0), 0);
 

@@ -104,6 +104,14 @@ export function teamOfDepartment(name) {
 /** The Staging tab's department name for each team (used when a team has no staging department yet). */
 export const STAGING_NAME_OF_TEAM = { CNC: 'CNC', Parts: 'Parts', FO: 'Form Out', Cast: 'Cast', DM: 'Demold', F: 'Finish', Seal: 'Seal', Crate: 'Crating', Spec: 'Special', Ship: 'Ship' };
 /** The tasks a staging department may carry (by its team); [] for departments outside the plant teams. */
+/** How a task word is written on the portal: small letters, except a word the user wants written another way
+ *  (2026-12-08: "transport C" with a capital C). The stored word stays in capitals (TRANSPORT C). */
+const TASK_LABELS = { 'TRANSPORT C': 'transport C' };
+export function taskLabel(code) {
+    const s = String(code == null ? '' : code).trim();
+    return TASK_LABELS[s.toUpperCase()] || s.toLowerCase();
+}
+
 export function tasksForDepartment(name) {
     const team = teamOfDepartment(name);
     return team ? tasksForDept(team) : [];
