@@ -18,8 +18,8 @@ import {
     deleteCastingSchedule, loadScheduleSettings, saveScheduleSetting, isScheduleMigrationPending, schedulerJobsFromSettings
 } from '../../services/schedule-service.js?v=20261103-1';
 import {
-    DEPARTMENTS, DEPT_KEYS, TASKS, tasksForDept, teamAccepts, taskForPhase, SETTINGS_DEFAULTS, REVENUE_PER_HOUR, SCHEDULABLE_STATUSES, TEAM_DAY_LIMITS, teamOfDepartment, DEFAULT_CREW
-} from '../../config/scheduler-config.js?v=20261208-9';
+    DEPARTMENTS, DEPT_KEYS, TASKS, tasksForDept, teamAccepts, taskForPhase, SETTINGS_DEFAULTS, REVENUE_PER_HOUR, SCHEDULABLE_STATUSES, TEAM_DAY_LIMITS, teamOfDepartment, DEFAULT_CREW, taskLabel
+} from '../../config/scheduler-config.js?v=20261209-2';
 import { logger } from '../../utils/logger.js';
 import { getWeeklySource, setWeeklySource, resetWeeklySourceMemo, SOURCE_SCHEDULER, sourceLabel } from '../../services/weekly-source-service.js';
 import { fetchForProject as fetchStagingNotes, fetchForProjects as fetchStagingForProjects, upsertOne as saveStagingNote } from '../../services/task-descriptions-service.js?v=20261022-2';
@@ -206,7 +206,7 @@ function stagedUnits(castingId) {
     return cells.map(x => {
         const code = x.taskName ? x.taskName.toUpperCase() : (tasksForDept(x.team)[0] || x.team.toUpperCase());
         const known = !!x.taskName && teamAccepts(code, x.team);
-        return { phase: { id: null, phase_name: `${x.sd} day ${x.day}${x.taskName ? ' · ' + x.taskName.toLowerCase() : ''}`, hours: x.hours }, code, dept: x.team, unmapped: !known, unit: 'unit:' + x.key, staged: true, day: x.day };
+        return { phase: { id: null, phase_name: `${x.sd} day ${x.day}${x.taskName ? ' · ' + taskLabel(x.taskName) : ''}`, hours: x.hours }, code, dept: x.team, unmapped: !known, unit: 'unit:' + x.key, staged: true, day: x.day };
     });
 }
 /** Every unit of work for a casting: the staged days when any carry hours, else the previous task list. */
@@ -714,7 +714,7 @@ function renderGrid() {
                     rows.some(r => /Unmapped/.test(r.note || '')) ? 'sc-unmapped' : '', rows.some(r => r.weekend_ok) ? 'sc-wkok' : ''].filter(Boolean).join(' ');
                 let task = '', hrs = '';
                 if (rows.length) {
-                    task = [...new Set(rows.map(r => r.task))].join('+').toLowerCase();
+                    task = [...new Set(rows.map(r => taskLabel(r.task)))].join('+');   // small letters, except words like "transport C"
                     hrs = fmtH(rows.reduce((n, r) => n + (Number(r.hours) || 0), 0));
                 }
                 const past = d < today;
@@ -1111,7 +1111,7 @@ async function saveRollover(rowId, todayH) {
         if (!confirmOverload(overloadsOf([{ date: next, department: row.department }], load))) return;
     }
     setBusy(true);
-    const __h = await histBegin(`roll over ${String(row.task).toLowerCase()} to ${shortDay(next)}`, [row.casting_id]);
+    const __h = await histBegin(`roll over ${taskLabel(row.task)} to ${shortDay(next)}`, [row.casting_id]);
     try {
         await updateScheduleRow(row.id, { hours: todayH });
         if (nextRow) await updateScheduleRow(nextRow.id, { hours: nextH });
@@ -1119,7 +1119,7 @@ async function saveRollover(rowId, todayH) {
         await histEnd(__h);
         await loadRows();
         render();
-        toast(`${String(row.task).toLowerCase()}: ${fmtH(todayH)} h on ${shortDay(row.date)}, ${fmtH(nextH)} h on ${shortDay(next)} (total ${fmtH(total)} h kept)`);
+        toast(`${taskLabel(row.task)}: ${fmtH(todayH)} h on ${shortDay(row.date)}, ${fmtH(nextH)} h on ${shortDay(next)} (total ${fmtH(total)} h kept)`);
         const td = document.querySelector(`tr.sc-cast-top td.sc-cell[data-cid="${row.casting_id}"][data-date="${row.date}"][data-dept="${row.department}"]`);
         if (td) openEditor(td); else closeEditor();
     } catch (err) { toast('Roll-over failed: ' + (err.message || err), 'error'); }
@@ -1135,7 +1135,7 @@ function addFormHtml(cid, dept, date) {
     if (!list.length) return `<div class="sc-ed-add-none">This casting has no ${esc(deptLabel(dept))} task on the Optimizer Hours tab, so there is nothing to add here. Hours only come from the portal.</div>`;
     const opt = (m) => {
         const days = S.rows.filter(r => unitOf(r) === m.unit).length;
-        return `<option value="${esc(m.unit)}">${esc(String(m.code).toLowerCase())} — ${esc(m.phase.phase_name)} (${fmtH(m.phase.hours)} h${days ? `, on ${days} day${days === 1 ? '' : 's'}` : ', not scheduled yet'})</option>`;
+        return `<option value="${esc(m.unit)}">${esc(taskLabel(m.code))} — ${esc(m.phase.phase_name)} (${fmtH(m.phase.hours)} h${days ? `, on ${days} day${days === 1 ? '' : 's'}` : ', not scheduled yet'})</option>`;
     };
     return `<div class="sc-ed-add-wrap"><div class="sc-ed-add-title">Add a day for</div>
         <div class="sc-ed-add"><select id="sc-ed-add-phase">${list.map(opt).join('')}</select><input type="number" id="sc-ed-add-hours" step="0.5" min="0" placeholder="h"><button type="button" class="btn-secondary" id="sc-ed-add">Add</button></div>
@@ -1230,7 +1230,7 @@ async function addEditorEntry() {
         if (!confirmOverload(overloadsOf([{ date, department: dept }], load))) return;
     }
     setBusy(true);
-    const __h = await histBegin(`add ${String(m.code).toLowerCase()} on ${shortDay(date)}`, [cid]);
+    const __h = await histBegin(`add ${taskLabel(m.code)} on ${shortDay(date)}`, [cid]);
     try {
         for (const x of plan) await updateScheduleRow(x.row.id, { hours: x.hours });
         await insertScheduleRows([{ project_number: c.project_number, casting_id: c.id, phase_id: m.phase.id || null, date, department: dept, task: m.code, hours, weekend_ok: weekend, note: m.phase.id ? null : m.unit }]);
@@ -1238,10 +1238,10 @@ async function addEditorEntry() {
         await histEnd(__h);
         await loadRows();
         render();
-        toast(plan.length ? `Added ${fmtH(hours)} h of ${String(m.code).toLowerCase()} on ${shortDay(date)}; ${plan.length === 1 ? shortDay(plan[0].row.date) + ' now has ' + fmtH(plan[0].hours) + ' h' : 'the other days now have ' + plan.map(x => fmtH(x.hours) + ' h').join(', ')} (total ${fmtH(total)} h)`
-            : hours === 0 && allDays.length ? `Added a 0 h placeholder day of ${String(m.code).toLowerCase()} on ${shortDay(date)} — nothing taken from the other days`
-            : allDays.length && !days.length ? `Added ${fmtH(hours)} h of ${String(m.code).toLowerCase()} on ${shortDay(date)} — ${fmtH(hours)} h over the Optimizer total`
-            : `Added ${String(m.code).toLowerCase()} with all ${fmtH(total)} h on ${shortDay(date)}`);
+        toast(plan.length ? `Added ${fmtH(hours)} h of ${taskLabel(m.code)} on ${shortDay(date)}; ${plan.length === 1 ? shortDay(plan[0].row.date) + ' now has ' + fmtH(plan[0].hours) + ' h' : 'the other days now have ' + plan.map(x => fmtH(x.hours) + ' h').join(', ')} (total ${fmtH(total)} h)`
+            : hours === 0 && allDays.length ? `Added a 0 h placeholder day of ${taskLabel(m.code)} on ${shortDay(date)} — nothing taken from the other days`
+            : allDays.length && !days.length ? `Added ${fmtH(hours)} h of ${taskLabel(m.code)} on ${shortDay(date)} — ${fmtH(hours)} h over the Optimizer total`
+            : `Added ${taskLabel(m.code)} with all ${fmtH(total)} h on ${shortDay(date)}`);
         const td = document.querySelector(`tr.sc-cast-top td.sc-cell[data-cid="${c.id}"][data-date="${date}"][data-dept="${dept}"]`);
         if (td) openEditor(td); else closeEditor();
     } catch (err) { toast('Add failed: ' + (err.message || err), 'error'); }
@@ -1312,7 +1312,7 @@ async function moveCellEntries(cid, fromDate, dept, to, cascade = false) {
         if (!confirmOverload(overloadsOf(landing, load))) return false;
     }
     setBusy(true);
-    const label = `move ${rows.map(r => r.task).join('+').toLowerCase()} to ${shortDay(to)}${later.length ? ` + ${later.length} later task${later.length === 1 ? '' : 's'}` : ''}`;
+    const label = `move ${rows.map(r => taskLabel(r.task)).join('+')} to ${shortDay(to)}${later.length ? ` + ${later.length} later task${later.length === 1 ? '' : 's'}` : ''}`;
     const __h = await histBegin(label, [cid]);
     try {
         for (const r of rows) await updateScheduleRow(r.id, { date: to, weekend_ok: isWeekend(to) ? true : r.weekend_ok });
@@ -1350,7 +1350,7 @@ function askSaturdays(choices) {
             <div class="sc-panel-head"><h2>Land a task on a Saturday?</h2><button type="button" class="sc-x" data-act="cancel">&times;</button></div>
             <div class="sc-panel-body">
                 <p class="sc-hint">This cascade pushes ${choices.length === 1 ? 'a task' : 'these tasks'} over a weekend. Tick any you would like to land on the Saturday instead (it is marked as an allowed weekend day). Leave them unticked to keep the weekday.</p>
-                ${choices.map((c, i) => `<label class="sc-choice"><input type="checkbox" data-i="${i}"> <span><strong>${esc(String(c.x.row.task).toLowerCase())}</strong> (${esc(deptLabel(c.x.row.department))}): <strong>${esc(shortDay(c.sat))}</strong> instead of ${esc(shortDay(c.x.date))}</span></label>`).join('')}
+                ${choices.map((c, i) => `<label class="sc-choice"><input type="checkbox" data-i="${i}"> <span><strong>${esc(taskLabel(c.x.row.task))}</strong> (${esc(deptLabel(c.x.row.department))}): <strong>${esc(shortDay(c.sat))}</strong> instead of ${esc(shortDay(c.x.date))}</span></label>`).join('')}
             </div>
             <div class="sc-panel-foot"><button type="button" class="btn-secondary" data-act="cancel">Cancel the move</button><button type="button" class="btn-primary" data-act="ok">Move</button></div>
         </div>`;
@@ -1400,7 +1400,7 @@ function paintSelection() {
     bar.hidden = SEL.size === 0;
     if (SEL.size) {
         const casts = new Set([...SEL.values()].map(s => s.cid)).size;
-        const words = [...new Set([...SEL.values()].flatMap(s => S.rows.filter(r => r.casting_id === s.cid && r.date === s.date && r.department === s.dept).map(r => String(r.task).toLowerCase())))];
+        const words = [...new Set([...SEL.values()].flatMap(s => S.rows.filter(r => r.casting_id === s.cid && r.date === s.date && r.department === s.dept).map(r => taskLabel(r.task))))];
         $('sc-sel-count').textContent = `${SEL.size} task${SEL.size === 1 ? '' : 's'} selected on ${casts} casting${casts === 1 ? '' : 's'}${words.length ? ' (' + words.slice(0, 4).join(', ') + (words.length > 4 ? '…' : '') + ')' : ''}`;
         const inp = $('sc-sel-date'); if (inp && !inp.value) inp.value = [...SEL.values()].map(s => s.date).sort()[0];
     }
@@ -1486,7 +1486,7 @@ async function deleteCellTasks() {
     if (!rows.length) return;
     if (isPast(date)) { toast(PAST_MSG, 'error'); return; }
     const c = S.castingById.get(cid);
-    const words = [...new Set(rows.map(r => String(r.task).toLowerCase()))].join('+');
+    const words = [...new Set(rows.map(r => taskLabel(r.task)))].join('+');
     if (!window.confirm(`Delete ${words} (${deptLabel(dept)}, ${shortDay(date)}) for ${c ? projectLabel(c.project_number) + ' ' + castingLabel(c) : 'this casting'}?\n\nThe task comes off the scheduler and the weekly. Undo brings it back.${deleteWarning(rows)}`)) return;
     setBusy(true);
     const __h = await histBegin(`delete ${words} on ${shortDay(date)}`, [cid]);
