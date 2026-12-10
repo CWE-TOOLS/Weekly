@@ -153,7 +153,8 @@ import {
 import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from '../../services/supabase-service.js';
 import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261207-8';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
-import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261207-1';
+import { pieceWeight, logFor, fmtLb, weightTip } from '../../utils/approx-weight.js?v=20261210-1';
+import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261210-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
@@ -1567,6 +1568,7 @@ function renderCastingCard(c) {
                 ${castDaysPillHtml(c, items)}
                 <span class="pp-cast-card-count">${countLabel}</span>
                 ${castingProjPillHtml(items)}
+                ${castingWeightPillHtml(items)}
                 <span class="pp-cast-card-newer-slot" data-tm-newer-slot="${escapeAttr(c.id)}">${typeMasterNewerPillHtml(c.id)}</span>
                 <div class="pp-cast-card-actions">
                     <button class="pp-row-btn pp-row-btn-word" data-action="copy-components" type="button" ${copyDisabled ? 'disabled' : ''} title="${escapeAttr(copyTitle)}">${copyLabel}</button>
@@ -1618,6 +1620,7 @@ function renderInventoryBody(casting, items) {
                 <span class="pp-inv-h-pm">Width</span>
                 <span class="pp-inv-h-pm">Length</span>
                 <span class="pp-inv-h-pm pp-inv-h-proj" title="Projected square feet: Width x Length (inches) / 144 x (Qty + Extras). Worked out by itself, nothing to type. It is the PM's early estimate; batching uses only the engineering Cu Ft and FF Sq Ft.">Proj Sq Ft</span>
+                <span class="pp-inv-h-wt" title="Approximate weight of ONE piece, in pounds (to the nearest half pound). Worked out by itself: Cu Ft x the weight of a cubic foot of the piece's mix, from its colour log. Concrete only, as cast.">Approx Lb</span>
                 <span class="pp-inv-h-pm" title="Tick several rows (Shift+click for a range), then pick the colour on any ticked row: it goes on all of them.">Color</span>
                 <span class="pp-inv-header-num pp-inv-h-eng">Cu Ft</span>
                 <span class="pp-inv-header-num pp-inv-h-eng">FF Sq Ft</span>
@@ -1724,6 +1727,7 @@ function renderInventoryRow(item, castingId, dayInfo = null) {
                 ${invCell(item.id, 'width', `<input type="text" class="pp-inv-input pp-inv-pm${invEditedCls(item.id, 'width')}" data-field="width" placeholder="Width" value="${escapeAttr(item.width || '')}"${invEditedTitle(item.id, 'width')} />`)}
                 ${invCell(item.id, 'length', `<input type="text" class="pp-inv-input pp-inv-pm${invEditedCls(item.id, 'length')}" data-field="length" placeholder="Length" value="${escapeAttr(item.length || '')}"${invEditedTitle(item.id, 'length')} />`)}
                 ${invProjCellHtml(item)}
+                ${invWeightCellHtml(item)}
                 ${invCell(item.id, 'color_log_id', buildColorLogSelectHtml(item.color_log_id, {
                     className: 'pp-inv-input pp-inv-pm pp-inv-color-select' + invEditedCls(item.id, 'color_log_id'),
                     dataAttrs: { 'data-field': 'color_log_id' }
@@ -2818,6 +2822,60 @@ function refreshCastingProjected(card, castingId) {
     const html = castingProjPillHtml(items);
     if (pill) { if (html) pill.outerHTML = html; else pill.remove(); }
     else if (html) card.querySelector('.pp-cast-card-count')?.insertAdjacentHTML('afterend', html);
+    // the approx. weight follows the same saved edits (Cu Ft, colour, Qty, Extras)
+    for (const item of items) {
+        const cell = card.querySelector(`.pp-inv-row[data-inventory-id="${item.id}"] [data-wt-cell]`);
+        if (cell) cell.outerHTML = invWeightCellHtml(item);
+    }
+    const wPill = card.querySelector('[data-cast-wt]');
+    const wHtml = castingWeightPillHtml(items);
+    if (wPill) { if (wHtml) wPill.outerHTML = wHtml; else wPill.remove(); }
+    else if (wHtml) (card.querySelector('[data-cast-proj]') || card.querySelector('.pp-cast-card-count'))?.insertAdjacentHTML('afterend', wHtml);
+}
+
+// ---------- Approx. weight (2026-12-10) ----------
+// One piece = its Cu Ft x the weight of a cubic foot of its mix (src/utils/approx-weight.js), to the nearest half
+// pound. Worked out on screen; nothing is stored. The same number feeds the master list and the Shipping crates.
+const invUnits = (item) => (parseInt(item?.quantity, 10) || 0) + (parseInt(item?.extras, 10) || 0);
+/** @returns {{each:number, cuFt:number, density:object}|null} null while the row has no Cu Ft */
+function invWeight(item) { return pieceWeight(item?.cu_ft, logFor(currentColorLogs, item?.color_log_id)); }
+function invWeightCellHtml(item) {
+    const w = invWeight(item);
+    if (!w) return `<span class="pp-inv-input pp-inv-wt-cell pp-inv-wt-none" data-wt-cell title="${escapeAttr(weightTip(null))}">&mdash;</span>`;
+    return `<span class="pp-inv-input pp-inv-wt-cell" data-wt-cell title="${escapeAttr(weightTip(w, invUnits(item)))}">${escapeHtml(fmtLb(w.each))}</span>`;
+}
+/** The title-block bubble: the casting's approx. weight, flagged while some rows have no Cu Ft yet. */
+function castingWeightPillHtml(items) {
+    if (!items.length) return '';
+    let total = 0, missing = 0;
+    for (const item of items) { const w = invWeight(item); if (w) total += w.each * invUnits(item); else missing++; }
+    if (missing === items.length) return '';
+    const tip = 'Approx. weight of this casting: each piece\u2019s Cu Ft x the weight of a cubic foot of its mix, x (Qty + Extras), added up. Concrete only, as cast.'
+        + (missing ? ` ${missing} of ${items.length} component${items.length === 1 ? '' : 's'} ${missing === 1 ? 'has' : 'have'} no Cu Ft, so this total is incomplete.` : '');
+    return `<span class="pp-cast-card-wt${missing ? ' pp-cast-card-wt-warn' : ''}" data-cast-wt title="${escapeAttr(tip)}">approx ${escapeHtml(fmtLb(total))} lb${missing ? ' &#9888; incomplete' : ''}</span>`;
+}
+/** A tracking panel's approx. weight: read from the inventory row it was made from (same casting, type, size, colour). */
+function componentWeight(comp) {
+    const key = (v) => String(v ?? '').trim().toLowerCase();
+    let rows = getInventoryFor(comp.casting_id).filter(r => key(r.type) === key(comp.type));
+    if (rows.length > 1) {
+        const same = rows.filter(r => key(r.width) === key(comp.width) && key(r.length) === key(comp.length));
+        if (same.length) rows = same;
+        const col = rows.filter(r => (r.color_log_id || null) === (comp.color_log_id || null));
+        if (col.length) rows = col;
+    }
+    for (const r of rows) { const w = pieceWeight(r.cu_ft, logFor(currentColorLogs, comp.color_log_id || r.color_log_id)); if (w) return w.each; }
+    return null;
+}
+/** " · approx 7,920 lb" for a crate or a truck ('' when it holds nothing). */
+function shipWeightHtml(members) {
+    if (!members.length) return '';
+    let total = 0, unknown = 0;
+    for (const { comp } of members) { const w = componentWeight(comp); if (w == null) unknown++; else total += w; }
+    if (unknown === members.length) return ` &middot; <span class="pp-ship-wt pp-ship-wt-none" title="No panel in here has a Cu Ft in the Casting Inventory yet, so its weight cannot be worked out.">weight not known yet</span>`;
+    const tip = 'Approx. weight of the panels in here: each panel\u2019s Cu Ft (Casting Inventory) x the weight of a cubic foot of its mix. Concrete only: the crate itself is not included.'
+        + (unknown ? ` ${unknown} panel${unknown === 1 ? ' has' : 's have'} no Cu Ft yet and ${unknown === 1 ? 'is' : 'are'} not counted.` : '');
+    return ` &middot; <span class="pp-ship-wt${unknown ? ' pp-ship-wt-warn' : ''}" title="${escapeAttr(tip)}">approx ${escapeHtml(fmtLb(total))} lb${unknown ? ` + ${unknown} without a weight` : ''}</span>`;
 }
 
 function updateCastingInventoryCount(castingId) {
@@ -14940,7 +14998,7 @@ function invDayInfo(casting, items) {
     }
     return { dates, nDays, cfg, byRow, keysByRow, totals, split: layoutDaysSplit(cfg, nDays) };
 }
-const INV_GRID_TRACKS = ['0.4fr', '0.4fr', '0.65fr', '1.45fr', '0.6fr', '0.6fr', '0.6fr', '1.25fr', '0.55fr', '0.6fr', '0.65fr'];   // = .pp-inv-row-fields in the stylesheet
+const INV_GRID_TRACKS = ['0.4fr', '0.4fr', '0.65fr', '1.45fr', '0.6fr', '0.6fr', '0.6fr', '0.6fr', '1.25fr', '0.55fr', '0.6fr', '0.65fr'];   // = .pp-inv-row-fields in the stylesheet
 /** The row grid with one narrow Day column per cast day after Extras ('' = the stylesheet's own grid). */
 function invGridStyle(nDays) {
     if (!(nDays > 1)) return '';
@@ -15595,7 +15653,7 @@ function renderShipping() {
         return `<section class="pp-ship-truck${t ? '' : ' pp-ship-truck-none'}" data-truck="${t}">
             <div class="pp-ship-truck-header">
                 <h3 class="pp-ship-truck-title">${t ? `Truck ${t}` : 'Not on a truck yet'}</h3>
-                <span class="pp-ship-truck-count">${crates.length} ${crates.length === 1 ? 'crate' : 'crates'} · ${panels} ${panels === 1 ? 'panel' : 'panels'}</span>
+                <span class="pp-ship-truck-count">${crates.length} ${crates.length === 1 ? 'crate' : 'crates'} · ${panels} ${panels === 1 ? 'panel' : 'panels'}${shipWeightHtml(crates.flatMap(c => membersByCrate.get(c.id) || []))}</span>
                 <div class="pp-ship-truck-actions">${actions}</div>
             </div>
             ${crates.map(crate => renderCrateCard(crate, membersByCrate.get(crate.id) || [], numbered)).join('')}
@@ -15637,7 +15695,7 @@ function renderCrateCard(crate, members, truckNums = []) {
                 <span class="pp-ship-crate-num-label">Crate&nbsp;#</span>
                 <input type="text" class="pp-ship-crate-num" data-field="crate_num" value="${escapeAttr(parts.num)}" title="Crate number on this truck (numbers start again on each truck)" />
                 <label class="pp-ship-crate-truck">Truck <select data-field="truck" title="Which truck this crate rides on">${truckOptions}</select></label>
-                <span class="pp-ship-crate-count">${memberCount} ${memberCount === 1 ? 'panel' : 'panels'}</span>
+                <span class="pp-ship-crate-count">${memberCount} ${memberCount === 1 ? 'panel' : 'panels'}${shipWeightHtml(members)}</span>
                 <div class="pp-ship-crate-actions">
                     <button type="button" class="pp-ship-print-btn" data-action="ship-print" data-crate-id="${escapeAttr(crate.id)}" ${memberCount === 0 ? 'disabled' : ''} title="${memberCount === 0 ? 'Assign panels first' : 'Print packing list'}">
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
