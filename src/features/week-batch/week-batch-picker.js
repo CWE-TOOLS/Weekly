@@ -70,13 +70,13 @@ export function weekLines() {
         if (split) {
             for (const c of list) {
                 lines.push({ key: `${k}|${c.t.castSplitDay}`, pn: c.pn, cn: c.cn, name, date: c.t.date, iso: c.iso, split: true, day: c.t.castSplitDay, of: c.t.castSplitOf || 0,
-                    printedAt: c.t.weekBatchPrintedAt || '', need: !!c.t.batchShopNeed, needAt: c.t.batchShopNeedAt || '', past: c.iso < today });
+                    printedAt: c.t.weekBatchPrintedAt || '', need: !!c.t.batchShopNeed, needAt: c.t.batchShopNeedAt || '', past: c.iso < today, unprinted: !!c.t.batchShopUnprinted });
             }
         } else {
             const needCard = list.find(c => c.t.batchShopNeed);
             lines.push({ key: `${k}|0`, pn: list[0].pn, cn: list[0].cn, name, date: list[0].t.date, iso: list[0].iso, split: false, day: 0, of: 0,
                 printedAt: (list.find(c => c.t.weekBatchPrintedAt) || list[0]).t.weekBatchPrintedAt || '', need: !!needCard, needAt: needCard ? (needCard.t.batchShopNeedAt || '') : '',
-                past: list[list.length - 1].iso < today });
+                past: list[list.length - 1].iso < today, unprinted: list.some(c => c.t.batchShopUnprinted) });
         }
     }
     lines.sort((a, b) => a.iso.localeCompare(b.iso) || a.pn.localeCompare(b.pn) || String(a.cn).localeCompare(String(b.cn), undefined, { numeric: true }) || a.day - b.day);
@@ -98,6 +98,19 @@ export function updateNeedBadge() {
     badge.textContent = n ? `${n} ${n === 1 ? 'JOB NEEDS' : 'JOBS NEED'} NEW BATCH TICKETS` : '';
     const btn = document.getElementById('week-batch-btn');
     if (btn) btn.classList.toggle('week-batch-btn-need', !!n);
+    // the second count: castings of this week / next week that are not printed for the shop yet (made here, so a
+    // page that still holds an older index.html shows it too)
+    let un = document.getElementById('week-batch-unprinted');
+    if (!un) {
+        un = document.createElement('button');
+        un.type = 'button'; un.id = 'week-batch-unprinted'; un.hidden = true;
+        un.title = 'Castings of this week whose batch tickets have not been printed for the shop yet. Click to print.';
+        un.addEventListener('click', () => openWeekBatchPicker());
+        badge.insertAdjacentElement('afterend', un);
+    }
+    const u = weekLines().filter(l => l.unprinted && !l.need).length;
+    un.hidden = !u;
+    un.textContent = u ? `${u} NOT PRINTED FOR THE SHOP YET` : '';
 }
 
 /** Hand the ticked lines to week-batch-print.html (same hand-off as before: one item per casting, split castings carry their days). */
@@ -263,7 +276,7 @@ export function initWeekBatchPicker() {
     if (badge) badge.addEventListener('click', () => openWeekBatchPicker());
     // the orange layer covers the whole card: its click never reaches the card underneath
     document.addEventListener('click', (e) => {
-        const layer = e.target && e.target.closest ? e.target.closest('.task-shop-need-layer') : null;
+        const layer = e.target && e.target.closest ? e.target.closest('.task-shop-need-layer, .task-shop-unprinted') : null;
         if (!layer) return;
         e.preventDefault();
         e.stopPropagation();

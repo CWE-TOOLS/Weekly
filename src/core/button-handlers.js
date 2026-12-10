@@ -11,7 +11,7 @@
  * @modifies Attaches event listeners to buttons and document
  */
 
-import { initWeekBatchPicker } from '../features/week-batch/week-batch-picker.js?v=20261210-1';
+import { initWeekBatchPicker } from '../features/week-batch/week-batch-picker.js?v=20261210-2';
 import * as state from './state.js';
 import * as errorHandler from './error-handler.js';
 import * as supabaseService from '../services/supabase-service.js';

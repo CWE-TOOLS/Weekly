@@ -225,6 +225,15 @@ export function createTaskCard(task, rowClass, isEditingUnlocked) {
         label.textContent = 'NEEDS NEW BATCH TICKETS';
         layer.appendChild(label);
         card.appendChild(layer);
+    } else if (task.batchShopUnprinted) {
+        // Casts this week or next week and nobody printed its tickets from the weekly yet: a band across the top of
+        // the card (2026-12-10). A click opens the week print pop-up.
+        const band = document.createElement('div');
+        band.className = 'task-shop-unprinted';
+        band.dataset.shopNeed = `${String(task.projectNumber || '').trim()}|${String(task.castingNumber || '').trim()}`;
+        band.title = 'These batch tickets have not been printed for the shop yet. Click to print.';
+        band.textContent = 'NOT PRINTED FOR THE SHOP YET';
+        card.insertBefore(band, card.firstChild);
     }
 
     // Task description

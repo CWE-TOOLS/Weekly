@@ -551,6 +551,8 @@ export async function enrichTasksWithPieces(tasks) {
         // Demold has fewer days than Cast, its last day carries the rest.
         const isoOf = (v) => { const d = parseDate(v); return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : ''; };
         const wbToday = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+        // the end of NEXT week (its Sunday): "not printed for the shop yet" is shown for this week and next week only
+        const wbWindowEnd = (() => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + 13); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
         const castDatesById = new Map();          // casting id -> its Cast days, sorted
         const demoldDatesById = new Map();        // casting id -> its Demold days, sorted
         for (const t of linked) {
@@ -780,6 +782,11 @@ export async function enrichTasksWithPieces(tasks) {
                     // the board still says ("not printed yet" / "changed, print again") is about the job folder's
                     // copy, printed in the portal: the weekly never touches the board (user 2026-12-10).
                     delete t.batchPrintState;
+                } else if (!wbPrinted && isoOf(t.date) >= wbToday && isoOf(t.date) <= wbWindowEnd) {
+                    // casts this week or next week and the weekly has no print of it: a reminder that the week is
+                    // not printed yet (user 2026-12-10). A different look from the orange layer: that one means the
+                    // shop holds WRONG tickets, this one means it holds none.
+                    t.batchShopUnprinted = true;
                 }
             }
             const wholeInfo = (id && t.department === 'Cast') ? batchInfoById.get(id) : undefined;

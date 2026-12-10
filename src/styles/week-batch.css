@@ -27,6 +27,25 @@
 @media (prefers-reduced-motion: reduce) { .task-shop-need-layer { animation: none; } }
 @media print { .task-shop-need-layer { display: none; } .task-card.task-shop-need { outline: none; } }
 
+/* ---- not printed for the shop yet (this week and next week): a band across the top of the card ---- */
+.task-shop-unprinted {
+  margin: -0.35rem -0.35rem 0.3rem; padding: 0.3rem 0.25rem;
+  background: #111827; color: #fde047;
+  border-radius: var(--border-radius-md) var(--border-radius-md) 0 0;
+  text-align: center; font-size: 0.85rem; line-height: 1.15; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase;
+  cursor: pointer;
+}
+.task-shop-unprinted:hover { background: #000; }
+@media print { .task-shop-unprinted { display: none; } }
+#week-batch-unprinted[hidden] { display: none !important; }
+#week-batch-unprinted {
+  display: inline-flex; align-items: center; margin-left: 0.4rem; padding: 0.5rem 0.8rem;
+  border: 3px solid #111827; border-radius: 8px; background: #111827;
+  color: #fde047; font-size: 0.95rem; font-weight: 900; letter-spacing: 0.02em; white-space: nowrap; cursor: pointer;
+}
+#week-batch-unprinted:hover { background: #000; }
+@media print { #week-batch-unprinted { display: none !important; } }
+
 /* ---- the count beside the button ---- */
 #week-batch-need[hidden] { display: none !important; }
 #week-batch-need {
