@@ -154,7 +154,7 @@ import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from 
 import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261207-8';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
 import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261210-1';
-import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261210-1';
+import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261210-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
@@ -2837,12 +2837,20 @@ function refreshCastingProjected(card, castingId) {
 // One piece = its Cu Ft x the weight of a cubic foot of its mix (src/utils/approx-weight.js), to the nearest half
 // pound. Worked out on screen; nothing is stored. The same number feeds the master list and the Shipping crates.
 const invUnits = (item) => (parseInt(item?.quantity, 10) || 0) + (parseInt(item?.extras, 10) || 0);
-/** @returns {{each:number, cuFt:number, density:object}|null} null while the row has no Cu Ft */
-function invWeight(item) { return pieceWeight(item?.cu_ft, logFor(currentColorLogs, item?.color_log_id)); }
+/**
+ * A row with no Cu Ft of its own weighs with its type's: the master list's, else the one value the other castings
+ * agree on (typeMasterCuFt). Nothing is filled in: the Cu Ft box stays empty until engineering types it.
+ * @returns {{each:number, cuFt:number, density:object, borrowed:string}|null} null while no Cu Ft is known for the type
+ */
+function invWeight(item, colorLogId = item?.color_log_id) {
+    const own = Number(item?.cu_ft) > 0, lent = own ? null : typeMasterCuFt(item?.type);
+    const w = pieceWeight(own ? item.cu_ft : lent?.value, logFor(currentColorLogs, colorLogId));
+    return w ? { ...w, borrowed: own ? '' : lent.from } : null;
+}
 function invWeightCellHtml(item) {
     const w = invWeight(item);
     if (!w) return `<span class="pp-inv-input pp-inv-wt-cell pp-inv-wt-none" data-wt-cell title="${escapeAttr(weightTip(null))}">&mdash;</span>`;
-    return `<span class="pp-inv-input pp-inv-wt-cell" data-wt-cell title="${escapeAttr(weightTip(w, invUnits(item)))}">${escapeHtml(fmtLb(w.each))}</span>`;
+    return `<span class="pp-inv-input pp-inv-wt-cell${w.borrowed ? ' pp-inv-wt-lent' : ''}" data-wt-cell title="${escapeAttr(weightTip(w, invUnits(item), w.borrowed))}">${escapeHtml(fmtLb(w.each))}</span>`;
 }
 /** The title-block bubble: the casting's approx. weight, flagged while some rows have no Cu Ft yet. */
 function castingWeightPillHtml(items) {
@@ -2864,8 +2872,9 @@ function componentWeight(comp) {
         const col = rows.filter(r => (r.color_log_id || null) === (comp.color_log_id || null));
         if (col.length) rows = col;
     }
-    for (const r of rows) { const w = pieceWeight(r.cu_ft, logFor(currentColorLogs, comp.color_log_id || r.color_log_id)); if (w) return w.each; }
-    return null;
+    for (const r of rows) { const w = invWeight(r, comp.color_log_id || r.color_log_id); if (w) return w.each; }
+    const lent = typeMasterCuFt(comp.type);
+    return lent ? pieceWeight(lent.value, logFor(currentColorLogs, comp.color_log_id))?.each ?? null : null;
 }
 /** " · approx 7,920 lb" for a crate or a truck ('' when it holds nothing). */
 function shipWeightHtml(members) {

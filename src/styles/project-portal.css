@@ -1324,6 +1324,7 @@ body.pp-inv-dragging, body.pp-inv-dragging * { user-select: none !important; -we
     border: 1px dashed #64748b; background: #e2e8f0; color: #0f172a; font-weight: 700; font-variant-numeric: tabular-nums; cursor: help;
 }
 .pp-inv-input.pp-inv-wt-cell.pp-inv-wt-none { justify-content: center; color: #94a3b8; font-weight: 500; background: #f1f5f9; }
+.pp-inv-input.pp-inv-wt-cell.pp-inv-wt-lent, .pp-tm-wt.pp-tm-wt-lent { font-style: italic; font-weight: 600; }   /* the type's Cu Ft came from the master list / other castings */
 .pp-inv-header-fields .pp-inv-h-wt { color: #334155; cursor: help; }
 .pp-cast-card-wt { flex: 0 0 auto; padding: 2px 8px; border-radius: 10px; background: #e2e8f0; color: #0f172a; font-size: 11px; font-weight: 700; white-space: nowrap; cursor: help; }
 .pp-cast-card-wt-warn { background: #fef3c7; color: #b45309; }
