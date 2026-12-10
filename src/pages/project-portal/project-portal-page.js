@@ -139,7 +139,7 @@ import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MA
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
 import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
-import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows, invTypeColourFingerprintRows, printRebase } from '../../services/inventory-marks.js?v=20261124-4';
+import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows, invTypeColourFingerprintRows, printRebase, invMarkMatches, marksUpgraded } from '../../services/inventory-marks.js?v=20261210-9';
 import { loadMilestonesForProject, saveMilestone, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js';
 import { loadJigListsForProject as loadJigListsForScrim, scrimForInventory, scrimForCastings } from '../../services/jig-list-service.js?v=20261124-2';
 import { loadReadyFlags, setReadyFlag, loadSettingRows, setSettingRow, loadScheduleForCastings, OPT_SCHEDULER_PREFIX } from '../../services/schedule-service.js?v=20261120-1';
@@ -5973,15 +5973,16 @@ function msArmStamp(ids, milestone) { msPendingStamp = { ids, milestone }; setTi
 // ---- Inventory fingerprints (2026-10-19/20): the lock remembers what each linked print saw in the inventory
 // (one short hash per print, kept at the end of the Casting Inventory milestone's note as [inv:b=…;l=…;…]).
 // Each print only reacts to the fields it uses (user's matrix 2026-10-20): volume / sq ft touch Batching Sheets
-// only, sizes touch the sheet-type prints, colour touches Batching Sheets only, row order never counts. An edit
+// only, sizes touch the prints that draw them (Casting Layout, Jig List; NOT Labels / Final Tracking since 2026-12-10,
+// neither shows a size), colour touches Batching Sheets only, row order never counts. An edit
 // that leaves a print's fields as printed is not a change for that print: ones that went orange because of our
 // own edits go back to green (their print stamp stays).
 const INV_MARK_RE = /\s*\[inv:([^\]]+)\]$/;
 const INV_CHANGED_NOTE = 'Casting Inventory changed after this was printed — print it again';
-const INV_PRINT_FIELDS = {
+const INV_PRINT_FIELDS = {     // a copy for reading: the fingerprints are made in services/inventory-marks.js
     'Batching Sheets': ['cu_ft', 'ff_sq_ft', 'color_log_id', 'quantity', 'extras'],
-    'Labels':          ['type', 'width', 'length', 'quantity', 'extras'],
-    'Final Tracking':  ['type', 'width', 'length', 'quantity', 'extras'],
+    'Labels':          ['type', 'quantity', 'extras'],
+    'Final Tracking':  ['type', 'quantity', 'extras'],
     'Casting Layout':  ['type', 'width', 'length', 'quantity', 'extras'],
     'Jig List':        ['type', 'width', 'length']
 };
@@ -6125,7 +6126,7 @@ function ciEarlyPrintsSettle(castingId) {
         if (!mk) continue;   // an early print from before the marker existed: nothing to compare with
         const parts = Object.fromEntries(mk[1].split(';').map(p => p.split('=')));
         const key = INV_MARK_KEYS[m];
-        const asPrinted = !!parts[key] && parts[key] === invFingerprint(castingId, m)
+        const asPrinted = invMarkMatches(parts[key], getInventoryFor(castingId), m)   // a mark from before 2026-12-10 still counts the sizes
             && (m !== 'Batching Sheets' || (!!parts.bc && parts.bc === invColourFingerprint(castingId)))
             && (m !== 'Final Tracking' || !parts.tc || parts.tc === invTypeColourFingerprint(castingId));   // an early print from before tc: sizes only, as before
         if (asPrinted) { msSet(castingId, m, MS.GREEN, { note: null }); same.push(m); }
@@ -6147,7 +6148,7 @@ function msInventoryChanged(castingId) {
     for (const m of CI_DEPENDENT) {
         const r = msRow(castingId, m);
         if (!r) continue;
-        const asPrinted = !!base[m] && invFingerprint(castingId, m) === base[m]
+        const asPrinted = invMarkMatches(base[m], getInventoryFor(castingId), m)   // a mark from before 2026-12-10 still counts the sizes
             && (m !== 'Final Tracking' || invTrackingColoursAsPrinted(castingId));   // the sheet shows the colour of every type
         if (asPrinted) {
             // this print's fields are back as printed; the stamp stays. Only when the mark really is the printed one.
@@ -6308,7 +6309,12 @@ function ciBatchReprintReport(castingId, verdict) {
 }
 async function ciUnlock(castingId) {
     // Keep the ready inventory's fingerprint (older locks have none: the inventory as it is now becomes the baseline).
-    await msSet(castingId, 'Casting Inventory', MS.ORANGE, { locked: false, note: withInvMark(CI_UNLOCKED_NOTE, Object.keys(invBaselines(castingId)).length ? invMarks0(castingId) : invMarks(castingId, invOutOfDatePrints(castingId))), stamp: true });
+    let note = withInvMark(CI_UNLOCKED_NOTE, Object.keys(invBaselines(castingId)).length ? invMarks0(castingId) : invMarks(castingId, invOutOfDatePrints(castingId)));
+    // Labels / Final Tracking marks from before 2026-12-10 include the sizes. The inventory was read-only until this
+    // click, so a mark that still matches it is rewritten without them here: the edits that follow are then judged
+    // by what those prints show. (A mark that does not match belongs to a print that is already out of date: kept.)
+    if (currentCastingInventoryLoadedFor === currentProjectNumber) note = marksUpgraded(note, getInventoryFor(castingId)) || note;
+    await msSet(castingId, 'Casting Inventory', MS.ORANGE, { locked: false, note, stamp: true });
     renderCastings();
 }
 /** The two buttons of the Casting Inventory box. attr: 'data-action' (casting card) or 'data-ms' (floating box). */
