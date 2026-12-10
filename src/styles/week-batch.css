@@ -32,7 +32,7 @@
   margin: -0.35rem -0.35rem 0.3rem; padding: 0.3rem 0.25rem;
   background: #111827; color: #fde047;
   border-radius: var(--border-radius-md) var(--border-radius-md) 0 0;
-  text-align: center; font-size: 0.85rem; line-height: 1.15; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase;
+  text-align: center; font-size: 0.95rem; line-height: 1.15; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase;
   cursor: pointer;
 }
 .task-shop-unprinted:hover { background: #000; }
