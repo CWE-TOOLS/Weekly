@@ -112,12 +112,14 @@ export function pieceWeight(cuFt, log) {
 }
 
 /** Hover text: how the number was reached. */
-export function weightTip(w, units = null) {
+export function weightTip(w, units = null, borrowed = '') {
     if (!w) return 'Approx. weight needs the Cu Ft of one piece. It is worked out by itself: Cu Ft x the weight of a cubic foot of the mix.';
     const d = w.density;
     const how = d.from === 'recipe'
         ? `worked out from the colour log recipe${d.name ? ` (${d.name})` : ''}`
         : `the typical figure for ${d.method === 'directCast' ? 'a direct-cast' : d.method === 'sprayUp' ? 'a spray-up' : 'this kind of'} mix${d.name ? `: the recipe of ${d.name} could not be used` : ', no colour log picked'}`;
     const total = units != null && units !== 1 ? ` x ${units} pcs = ${fmtLbTotal(w.each * units)} lb` : '';
-    return `${w.cuFt} cu ft x ${d.lb} lb per cu ft = ${fmtLb(w.each)} lb each${total}. ${d.lb} lb per cu ft is ${how}. Approximate: concrete only, as cast. Worked out by itself, nothing to type.`;
+    const lent = borrowed === 'master' ? ` No Cu Ft here yet: ${w.cuFt} is this type's Cu Ft on the master list.`
+        : borrowed === 'castings' ? ` No Cu Ft here yet: ${w.cuFt} is the Cu Ft this type has in the other castings.` : '';
+    return `${w.cuFt} cu ft x ${d.lb} lb per cu ft = ${fmtLb(w.each)} lb each${total}. ${d.lb} lb per cu ft is ${how}. Approximate: concrete only, as cast. Worked out by itself, nothing to type.${lent}`;
 }

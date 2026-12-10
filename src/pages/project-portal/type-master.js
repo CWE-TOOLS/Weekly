@@ -390,12 +390,30 @@ function projSumHtml(list) {
 // ---------- Approx. weight (2026-12-10) ----------
 // One piece = the type's Cu Ft x the weight of a cubic foot of its mix (src/utils/approx-weight.js), nearest half
 // pound; the title adds each type x its Qty. Worked out on screen, never stored.
-function weightOf(e) { return pieceWeight(e?.cu_ft, logFor(ctx?.colorLogs?.() || [], e?.color_log_id)); }
+let cuFtCache = null;
+/**
+ * The Cu Ft a type weighs with when a row has none of its own: the master list's, else the one value the casting
+ * rows of that type agree on (the same rule as "Fill blanks from master"). Read-only; nothing is filled in.
+ * @returns {{value:number, from:'master'|'castings'}|null}
+ */
+export function typeMasterCuFt(type) {
+    if (!ctx || blank(type)) return null;
+    if (!cuFtCache) { cuFtCache = new Map(); setTimeout(() => { cuFtCache = null; }, 0); }
+    let k = null;
+    try { k = knownValue(type, 'cu_ft', cuFtCache); } catch { k = null; }
+    return k && !k.differ && Number(k.value) > 0 ? { value: Number(k.value), from: k.from } : null;
+}
+/** @returns {(object & {borrowed:string})|null} */
+function weightOf(e) {
+    const own = Number(e?.cu_ft) > 0, lent = own ? null : typeMasterCuFt(e?.type);
+    const w = pieceWeight(own ? e.cu_ft : lent?.value, logFor(ctx?.colorLogs?.() || [], e?.color_log_id));
+    return w ? { ...w, borrowed: own ? '' : 'castings' } : null;
+}
 function weightHtml(e) {
     const w = weightOf(e);
     if (!w) return `<span class="pp-tm-wt pp-tm-wt-none" data-tm-wt title="${esc(weightTip(null))}">&mdash;</span>`;
     const qty = parseInt(e.qty, 10) || 0;
-    return `<span class="pp-tm-wt" data-tm-wt title="${esc(weightTip(w, qty > 0 ? qty : null))}">${fmtLb(w.each)}</span>`;
+    return `<span class="pp-tm-wt${w.borrowed ? ' pp-tm-wt-lent' : ''}" data-tm-wt title="${esc(weightTip(w, qty > 0 ? qty : null, w.borrowed))}">${fmtLb(w.each)}</span>`;
 }
 /** The whole list: each type's weight x its Qty. With no list yet, the casting rows added up instead. */
 function weightSumHtml(list) {
@@ -406,7 +424,7 @@ function weightSumHtml(list) {
             + (missing ? ` ${plural(missing, 'type')} without a Cu Ft or a Qty ${missing === 1 ? 'is' : 'are'} not counted yet.` : '');
     } else if (ctx) {
         for (const c of ctx.castings()) for (const r of ctx.inventoryOf(c.id)) {
-            const w = pieceWeight(r.cu_ft, logFor(ctx.colorLogs?.() || [], r.color_log_id));
+            const w = pieceWeight(Number(r.cu_ft) > 0 ? r.cu_ft : typeMasterCuFt(r.type)?.value, logFor(ctx.colorLogs?.() || [], r.color_log_id));
             const units = (parseInt(r.quantity, 10) || 0) + (parseInt(r.extras, 10) || 0);
             n++; if (w) total += w.each * units; else missing++;
         }
