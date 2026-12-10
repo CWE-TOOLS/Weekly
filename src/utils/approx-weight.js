@@ -5,7 +5,7 @@
  *
  * The weight of a cubic foot comes from the piece's own colour log recipe: every ingredient's weight and the room
  * it takes up (its weight / its specific gravity), plus a little entrapped air. The standard spray-up mix works out
- * to about 133 lb per cu ft; a direct-cast mix with stone is heavier. It is the weight AS CAST: a panel dries out a
+ * to about 133 lb per cu ft; the shop's other recipes land within a few pounds of that. It is the weight AS CAST: a panel dries out a
  * few percent lighter, so the number sits slightly on the heavy side, which is the safe side for lifting and trucks.
  *
  * A recipe that cannot be trusted (no sand, no water, a water / cement ratio no real mix has, a result no concrete
@@ -20,7 +20,7 @@ const WATER_LB_PER_CUFT = 62.4;
 const AIR = 0.03;                                   // entrapped air in a sprayed / vibrated mix
 const FIBER_LB_PER_250_SAND = 18;                   // the Cemfil the batch tickets add to the back-up batches
 /** Typical weight of a cubic foot when the recipe cannot be used. */
-export const TYPICAL_LB_PER_CUFT = { sprayUp: 133, directCast: 142, other: 135 };
+export const TYPICAL_LB_PER_CUFT = { sprayUp: 133, directCast: 135, other: 134 };   // where the shop's own recipes land (2026-12-10: 88 of 98 logs give 132-134)
 const SANE = { min: 115, max: 160 };                // no GFRC / architectural concrete falls outside this
 
 const TO_LBS = { lbs: 1, lb: 1, oz: 1 / 16, g: 1 / 453.592, kg: 2.20462, ml: 1 / 453.592, 'fl oz': 1 / 16, gal: 8.345 };
@@ -89,8 +89,10 @@ export function mixDensity(log) {
 
 /** Nearest half pound. */
 export const roundHalf = (n) => Math.round(n * 2) / 2;
-/** "1,234.5" */
+/** One piece: "1,234.5" */
 export const fmtLb = (n) => roundHalf(n).toLocaleString(undefined, { maximumFractionDigits: 1 });
+/** A total (casting, job, crate, truck): whole pounds, "12,345" */
+export const fmtLbTotal = (n) => Math.round(n).toLocaleString();
 
 /** The colour log a row weighs with: its own, else the job's only one, else none (the typical figure is used). */
 export function logFor(logs, colorLogId) {
@@ -116,6 +118,6 @@ export function weightTip(w, units = null) {
     const how = d.from === 'recipe'
         ? `worked out from the colour log recipe${d.name ? ` (${d.name})` : ''}`
         : `the typical figure for ${d.method === 'directCast' ? 'a direct-cast' : d.method === 'sprayUp' ? 'a spray-up' : 'this kind of'} mix${d.name ? `: the recipe of ${d.name} could not be used` : ', no colour log picked'}`;
-    const total = units != null && units !== 1 ? ` x ${units} pcs = ${fmtLb(w.each * units)} lb` : '';
+    const total = units != null && units !== 1 ? ` x ${units} pcs = ${fmtLbTotal(w.each * units)} lb` : '';
     return `${w.cuFt} cu ft x ${d.lb} lb per cu ft = ${fmtLb(w.each)} lb each${total}. ${d.lb} lb per cu ft is ${how}. Approximate: concrete only, as cast. Worked out by itself, nothing to type.`;
 }

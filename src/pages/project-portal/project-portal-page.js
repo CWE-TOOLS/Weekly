@@ -153,7 +153,7 @@ import {
 import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from '../../services/supabase-service.js';
 import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261207-8';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
-import { pieceWeight, logFor, fmtLb, weightTip } from '../../utils/approx-weight.js?v=20261210-1';
+import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261210-1';
 import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261210-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
@@ -2852,7 +2852,7 @@ function castingWeightPillHtml(items) {
     if (missing === items.length) return '';
     const tip = 'Approx. weight of this casting: each piece\u2019s Cu Ft x the weight of a cubic foot of its mix, x (Qty + Extras), added up. Concrete only, as cast.'
         + (missing ? ` ${missing} of ${items.length} component${items.length === 1 ? '' : 's'} ${missing === 1 ? 'has' : 'have'} no Cu Ft, so this total is incomplete.` : '');
-    return `<span class="pp-cast-card-wt${missing ? ' pp-cast-card-wt-warn' : ''}" data-cast-wt title="${escapeAttr(tip)}">approx ${escapeHtml(fmtLb(total))} lb${missing ? ' &#9888; incomplete' : ''}</span>`;
+    return `<span class="pp-cast-card-wt${missing ? ' pp-cast-card-wt-warn' : ''}" data-cast-wt title="${escapeAttr(tip)}">approx ${escapeHtml(fmtLbTotal(total))} lb${missing ? ' &#9888; incomplete' : ''}</span>`;
 }
 /** A tracking panel's approx. weight: read from the inventory row it was made from (same casting, type, size, colour). */
 function componentWeight(comp) {
@@ -2875,7 +2875,7 @@ function shipWeightHtml(members) {
     if (unknown === members.length) return ` &middot; <span class="pp-ship-wt pp-ship-wt-none" title="No panel in here has a Cu Ft in the Casting Inventory yet, so its weight cannot be worked out.">weight not known yet</span>`;
     const tip = 'Approx. weight of the panels in here: each panel\u2019s Cu Ft (Casting Inventory) x the weight of a cubic foot of its mix. Concrete only: the crate itself is not included.'
         + (unknown ? ` ${unknown} panel${unknown === 1 ? ' has' : 's have'} no Cu Ft yet and ${unknown === 1 ? 'is' : 'are'} not counted.` : '');
-    return ` &middot; <span class="pp-ship-wt${unknown ? ' pp-ship-wt-warn' : ''}" title="${escapeAttr(tip)}">approx ${escapeHtml(fmtLb(total))} lb${unknown ? ` + ${unknown} without a weight` : ''}</span>`;
+    return ` &middot; <span class="pp-ship-wt${unknown ? ' pp-ship-wt-warn' : ''}" title="${escapeAttr(tip)}">approx ${escapeHtml(fmtLbTotal(total))} lb${unknown ? ` + ${unknown} without a weight` : ''}</span>`;
 }
 
 function updateCastingInventoryCount(castingId) {
