@@ -210,6 +210,23 @@ export function createTaskCard(task, rowClass, isEditingUnlocked) {
         appendBand('task-batch-print', batchPrintText(task.batchPrintState));
     }
 
+    // The shop's tickets are out of date (2026-12-10): the batching changed after the weekly printed them. An orange
+    // see-through layer over the WHOLE card with the warning in red, readable from across the shop; a click opens
+    // the week print pop-up with this casting ticked (features/week-batch/week-batch-picker.js). The card's own
+    // content stays visible underneath (nothing is hidden or folded).
+    if (task.batchShopNeed) {
+        card.classList.add('task-shop-need');
+        const layer = document.createElement('div');
+        layer.className = 'task-shop-need-layer';
+        layer.dataset.shopNeed = `${String(task.projectNumber || '').trim()}|${String(task.castingNumber || '').trim()}`;
+        layer.title = 'The batching changed after these tickets were printed for the shop. Click to print the new tickets.';
+        const label = document.createElement('span');
+        label.className = 'task-shop-need-text';
+        label.textContent = 'NEEDS NEW BATCH TICKETS';
+        layer.appendChild(label);
+        card.appendChild(layer);
+    }
+
     // Task description
     const descDiv = document.createElement('div');
     descDiv.className = 'task-description';

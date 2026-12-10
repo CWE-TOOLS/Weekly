@@ -29,6 +29,7 @@ import { escapeHtml } from '../../utils/security-utils.js';
 import { loadSettingRows } from '../../services/schedule-service.js';
 import { loadBatchRules, rulesSizing } from '../../services/batch-rules.js?v=20261125-1';
 import { LAYOUT_DAYS_PREFIX, resolveLayoutDays, layoutDaysSplit, castDayDates, inventoryRowsOfDay, batchDaysStamp } from '../../utils/layout-days.js?v=20261203-1';
+import { loadWeekBatch, weekPrintedAt, shopNeeds, recordWeekPrints, shortStamp } from '../../utils/week-batch-track.js?v=20261210-1';
 import { logger } from '../../utils/logger.js';
 
 const $ = (id) => document.getElementById(id);
@@ -174,6 +175,10 @@ async function build() {
     }
     const ms = await loadMilestonesForProjects(pns).catch(() => ({ byCasting: new Map(), touched: new Set() }));
     S.ms = ms;
+    // What the shop holds (2026-12-10): what the weekly printed before, and which castings' batching changed since.
+    const wbIds = [];
+    for (const it of items) { const d = S.projects.get(it.projectNumber); const c = d && !d.error ? d.castings.find(x => String(x.casting_number).trim() === String(it.castingNumber).trim()) : null; if (c) wbIds.push(c.id); }
+    const wb = await loadWeekBatch(wbIds).catch(err => { logger.warn('[week-batch] print records not read', err); return { printed: new Map(), need: new Map() }; });
 
     S.printedOn = new Date();
     const results = [];
@@ -188,6 +193,11 @@ async function build() {
         r.onBoard = milestonesApply(it.projectNumber);
         r.ciFinal = (ms.byCasting.get(casting.id)?.get('Casting Inventory')?.status || MS.RED) === MS.GREEN;
         r.invRows = d.inv.get(casting.id) || [];
+        {   // a reprint for the shop: these tickets REPLACE the ones the weekly printed before
+            const wbDay = it.split ? it.dayN : 1;
+            r.wbPrintedAt = weekPrintedAt(wb.printed.get(casting.id), wbDay);
+            r.wbNeed = shopNeeds(wb.need.get(casting.id), wb.printed.get(casting.id), wbDay, !!it.split);
+        }
         if (d.special) {
             try {
                 const w = await specialFrame(it.projectNumber, d.special.href);
@@ -231,12 +241,16 @@ function coverHtml(results) {
         if (r.stale?.verdict === 'changed') flags.push('<span class="wb-bad">BATCHING OUT OF DATE' + (r.stale.diffs.length ? ' — ' + escapeHtml(r.stale.diffs.join(' · ')) : '') + '</span>');
         if (r.onBoard && !r.ciFinal) flags.push('<span class="wb-warn">inventory not final</span>');
         if (r.leftOver) flags.push('<span class="wb-warn">not printed: left-over ticket in ' + escapeHtml(r.leftOver) + ' (no piece is that color any more)</span>');
+        if (r.wbNeed) flags.unshift('<span class="wb-replace">NEW TICKETS — REPLACE the ones printed ' + escapeHtml(shortStamp(r.wbPrintedAt)) + '</span>');
         return flags.length ? flags.join('<br>') : 'tickets';
     };
     const rows = results.map(r => `<tr class="${r.pages ? '' : 'wb-miss'}"><td>${escapeHtml(r.date || '')}</td><td>${escapeHtml(r.projectNumber)} · ${escapeHtml(r.projectName)}</td><td>Cast ${escapeHtml(r.castingNumber)}${r.dayLabel ? ' \u00b7 ' + escapeHtml(r.dayLabel) : ''}</td><td class="wb-num">${r.batches || ''}</td><td>${statusOf(r)}</td></tr>`).join('');
     const totalBatches = printable.reduce((n, r) => n + r.batches, 0);
+    const replaces = printable.filter(r => r.wbNeed);
+    const replaceBox = replaces.length ? `<div class="wb-replace-box"><b>${replaces.length} CASTING${replaces.length === 1 ? '' : 'S'} WITH NEW BATCH TICKETS.</b> The batching changed after the tickets were printed. Throw away the old tickets of: ${escapeHtml(replaces.map(r => r.projectNumber + ' cast ' + r.castingNumber + (r.dayLabel ? ' (' + r.dayLabel.toLowerCase() + ')' : '')).join(', '))}.</div>` : '';
     return `<div class="bt-page wb-cover">
         <h1>Batch tickets — week of ${escapeHtml(weekLabel())}</h1>
+        ${replaceBox}
         <div class="wb-sub">Printed ${escapeHtml(S.printedOn.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))} · ${printable.length} casting${printable.length === 1 ? '' : 's'} · ${totalBatches} batch${totalBatches === 1 ? '' : 'es'}</div>
         <table class="wb-list"><thead><tr><th>Cast day</th><th>Job</th><th>Casting</th><th class="wb-num">Batches</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
         <div class="wb-hint">Each casting's tickets follow in cast-day order. The materials for each cast day and for the whole week are on the last pages.</div>
@@ -300,6 +314,7 @@ function render(results) {
     const stale = printable.filter(r => r.stale?.verdict === 'changed');
     const missing = results.filter(r => !r.pages);
     $('wb-summary').innerHTML = `${printable.length} casting${printable.length === 1 ? '' : 's'} with tickets`
+        + (printable.some(r => r.wbNeed) ? ` · <span class="wb-bad">${printable.filter(r => r.wbNeed).length} REPLACE the shop's tickets</span>` : '')
         + (stale.length ? ` · <span class="wb-bad">${stale.length} BATCHING OUT OF DATE</span>` : '')
         + (missing.length ? ` · <span class="wb-warn">${missing.length} without tickets</span>` : '')
         + (notFinal.length ? ` · <span class="wb-warn">${notFinal.length} printed before the Casting Inventory is final (orange on the board)</span>` : '');
@@ -348,6 +363,29 @@ async function stampPrinted() {
     $('wb-status').textContent = n ? `Printed — "Batching Sheets" stamped on the board for ${n} casting${n === 1 ? '' : 's'}.` : 'Printed.';
 }
 
+/**
+ * The shop's side (2026-12-10): after the print dialog closes, ask whether the tickets really came out (the browser
+ * cannot tell a print from a cancel). Yes: remember that the weekly printed these lines, and take "NEEDS NEW BATCH
+ * TICKETS" off them on the weekly. Tickets that were printed OUT OF DATE keep the warning: the shop still does not
+ * have the right ones.
+ */
+async function recordForShop() {
+    const lines = (S.results || []).filter(r => r.pages && r.casting);
+    if (!lines.length) return;
+    const keep = lines.filter(r => r.wbNeed && r.stale?.verdict === 'changed');
+    const ask = `Did the tickets come out of the printer?\n\nOK = yes, the shop has these tickets now` + (lines.some(r => r.wbNeed) ? ' (the "NEEDS NEW BATCH TICKETS" warning comes off the weekly)' : '') + `.\nCancel = no, nothing printed: the weekly stays as it was.`
+        + (keep.length ? `\n\nStill OUT OF DATE, the warning stays on: ${keep.map(r => r.projectNumber + ' cast ' + r.castingNumber).join(', ')}.` : '');
+    if (!window.confirm(ask)) { $('wb-status').textContent += ' Not recorded for the shop (you answered that nothing printed).'; return; }
+    try {
+        const res = await recordWeekPrints(lines.map(r => ({ castingId: r.casting.id, day: r.split ? r.split.n : 1, of: r.split ? r.split.of : 1, split: !!r.split, clear: r.stale?.verdict !== 'changed' })));
+        try { localStorage.setItem('weekBatchPrinted', String(Date.now())); } catch (_) { /* the weekly picks it up on its next refresh */ }
+        $('wb-status').textContent += ` Recorded for the shop: ${res.printed} casting${res.printed === 1 ? '' : 's'} printed from the weekly` + (res.cleared ? `, ${res.cleared} warning${res.cleared === 1 ? '' : 's'} taken off` : '') + (keep.length ? `, ${keep.length} still out of date` : '') + '.';
+    } catch (err) {
+        logger.error('[week-batch] shop record failed', err);
+        $('wb-status').innerHTML += ' <span class="wb-bad">The print could NOT be recorded for the shop: the weekly still shows the warning. Refresh this page and print again.</span>';
+    }
+}
+
 function wire() {
     $('wb-print').addEventListener('click', () => {
         const stale = (S.results || []).filter(r => r.pages && r.stale?.verdict === 'changed');
@@ -357,7 +395,11 @@ function wire() {
         S.stamped = false;
         window.print();
     });
-    window.addEventListener('afterprint', () => { stampPrinted(); });
+    window.addEventListener('afterprint', async () => {
+        const first = !S.stamped;
+        await stampPrinted();
+        if (first) await recordForShop();
+    });
 }
 
 (async function init() {
