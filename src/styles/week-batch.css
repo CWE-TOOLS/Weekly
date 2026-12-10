@@ -10,6 +10,7 @@
   display: flex; align-items: center; justify-content: center;
   background: rgba(249, 115, 22, 0.50);
   border-radius: inherit; cursor: pointer;
+  container-type: size;            /* the warning is sized from the card: as big as the card allows */
   animation: shop-need-pulse 1.6s ease-in-out infinite;
 }
 .task-shop-need-layer:hover { background: rgba(249, 115, 22, 0.62); }
@@ -18,7 +19,8 @@
   background: rgba(255, 255, 255, 0.94);
   border-top: 3px solid #dc2626; border-bottom: 3px solid #dc2626;
   color: #dc2626; text-align: center;
-  font-size: 1.15rem; line-height: 1.15; font-weight: 900; letter-spacing: 0.03em; text-transform: uppercase;
+  font-size: 1.4rem; font-size: clamp(1.25rem, 17cqw, 3.5rem);
+  line-height: 1.08; font-weight: 900; letter-spacing: 0.02em; text-transform: uppercase;
   pointer-events: none;
 }
 @keyframes shop-need-pulse { 0%, 100% { background-color: rgba(249, 115, 22, 0.42); } 50% { background-color: rgba(249, 115, 22, 0.66); } }

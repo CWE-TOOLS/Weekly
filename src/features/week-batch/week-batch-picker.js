@@ -27,7 +27,7 @@ const isoOfM = (m) => `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}
 const isoOfDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayLabel = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
 
-let open = null;        // { el, ticked: Set(line key), focus }
+let open = null;        // { el, manual: Map(line key -> ticked by hand), focus }
 
 function weekRange() {
     const monday = state.getCurrentWeekDate();
@@ -85,6 +85,9 @@ export function weekLines() {
 
 /** What opens ticked: what needs new tickets, and what the weekly has not printed yet (never a day already cast). */
 const tickedByDefault = (l) => l.need || (!l.printedAt && !l.past);
+/** A line is ticked as the rule says until somebody ticks or unticks it by hand: fresh data (a change that arrives
+ *  while the pop-up is open) re-ticks what now needs printing. */
+const isTicked = (l) => (open && open.manual.has(l.key)) ? open.manual.get(l.key) : tickedByDefault(l);
 
 /** The red count beside the button: castings (cards) of the week on screen that need new tickets. */
 export function updateNeedBadge() {
@@ -134,8 +137,6 @@ function render() {
     if (!open) return;
     const lines = weekLines();
     const range = weekRange();
-    const live = new Set(lines.map(l => l.key));
-    for (const k of [...open.ticked]) if (!live.has(k)) open.ticked.delete(k);
     const needs = lines.filter(l => l.need);
     const fresh = lines.filter(l => !l.need && !l.printedAt && !l.past);
     let notice;
@@ -148,13 +149,13 @@ function render() {
         notice = `<div class="wbp-notice wbp-notice-ok">Every casting of this week has its tickets, and nothing changed since they were printed. Tick a casting to print it again.</div>`;
     }
     const rows = lines.map(l => `<label class="wbp-row${l.need ? ' wbp-row-need' : ''}${open.focus && (l.pn + '|' + l.cn) === open.focus ? ' wbp-row-focus' : ''}" data-line="${esc(l.key)}">
-            <input type="checkbox" data-tick="${esc(l.key)}"${open.ticked.has(l.key) ? ' checked' : ''}>
+            <input type="checkbox" data-tick="${esc(l.key)}"${isTicked(l) ? ' checked' : ''}>
             <span class="wbp-date">${esc(dayLabel(l.iso))}</span>
             <span class="wbp-job"><b>${esc(l.pn)}</b> ${esc(l.name)}<span class="wbp-cast">Cast ${esc(l.cn)}</span></span>
             <span class="wbp-status">${statusHtml(l)}</span>
             ${SIM ? `<span class="wbp-sim-row"><button type="button" data-sim="printed" data-key="${esc(l.key)}">pretend printed</button><button type="button" data-sim="changed" data-key="${esc(l.key)}">pretend batching changed</button></span>` : ''}
         </label>`).join('');
-    const n = lines.filter(l => open.ticked.has(l.key)).length;
+    const n = lines.filter(isTicked).length;
     const weekText = range ? `${dayLabel(range.startIso)} – ${dayLabel(isoOfDate(new Date(range.start.getFullYear(), range.start.getMonth(), range.start.getDate() + 5)))}` : '';
     open.el.querySelector('.wbp-body').innerHTML = `
         <div class="wbp-head"><h2>Batch tickets — week of ${esc(weekText)}</h2><button type="button" class="wbp-x" data-act="close" aria-label="Close">×</button></div>
@@ -180,12 +181,12 @@ export function openWeekBatchPicker(focus = null) {
     el.className = 'wbp-overlay';
     el.innerHTML = '<div class="wbp-modal" role="dialog" aria-modal="true" aria-label="Batch tickets for the week"><div class="wbp-body"></div></div>';
     document.body.appendChild(el);
-    open = { el, ticked: new Set(lines.filter(tickedByDefault).map(l => l.key)), focus, scrolled: false };
+    open = { el, manual: new Map(), focus, scrolled: false };
     el.addEventListener('click', onPickerClick);
     el.addEventListener('change', (e) => {
         const k = e.target && e.target.dataset ? e.target.dataset.tick : null;
         if (!k) return;
-        if (e.target.checked) open.ticked.add(k); else open.ticked.delete(k);
+        open.manual.set(k, !!e.target.checked);
         render();
     });
     document.addEventListener('keydown', onKey);
@@ -208,11 +209,11 @@ async function onPickerClick(e) {
     if (!act) return;
     const lines = weekLines();
     if (act.dataset.act === 'close') closePicker();
-    else if (act.dataset.act === 'all') { open.ticked = new Set(lines.map(l => l.key)); render(); }
-    else if (act.dataset.act === 'none') { open.ticked = new Set(); render(); }
-    else if (act.dataset.act === 'needed') { open.ticked = new Set(lines.filter(tickedByDefault).map(l => l.key)); render(); }
+    else if (act.dataset.act === 'all') { open.manual = new Map(lines.map(l => [l.key, true])); render(); }
+    else if (act.dataset.act === 'none') { open.manual = new Map(lines.map(l => [l.key, false])); render(); }
+    else if (act.dataset.act === 'needed') { open.manual = new Map(); render(); }
     else if (act.dataset.act === 'print') {
-        const picked = lines.filter(l => open.ticked.has(l.key));
+        const picked = lines.filter(isTicked);
         if (!picked.length) return;
         printLines(picked);
         closePicker();
@@ -246,7 +247,7 @@ async function simulate(kind, key) {
             }
         }
         if (window.dataService && window.dataService.fetchAllTasks) await window.dataService.fetchAllTasks(false);
-        if (open) { open.ticked = new Set(weekLines().filter(tickedByDefault).map(l => l.key)); render(); }
+        if (open) { open.manual = new Map(); render(); }
         updateNeedBadge();
     } catch (err) {
         logger.error('[week-batch-picker] pretend step failed', err);

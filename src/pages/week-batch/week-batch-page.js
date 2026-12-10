@@ -360,7 +360,8 @@ async function stampPrinted() {
             if (ciNote) await saveMilestone({ projectNumber: r.projectNumber, castingId: r.casting.id, milestone: 'Casting Inventory', status: ci.status, locked: !!ci.locked, note: ciNote, stampedAt: ci.stamped_at ?? null });
         } catch (err) { logger.error('[week-batch] stamp failed', r.projectNumber, r.castingNumber, err); }
     }
-    $('wb-status').textContent = n ? `Printed — "Batching Sheets" stamped on the board for ${n} casting${n === 1 ? '' : 's'}.` : 'Printed.';
+    S.boardStatus = n ? `Printed — "Batching Sheets" stamped on the board for ${n} casting${n === 1 ? '' : 's'}.` : 'Printed.';
+    $('wb-status').textContent = S.boardStatus;
 }
 
 /**
@@ -375,9 +376,12 @@ async function recordForShop() {
     const keep = lines.filter(r => r.wbNeed && r.stale?.verdict === 'changed');
     const ask = `Did the tickets come out of the printer?\n\nOK = yes, the shop has these tickets now` + (lines.some(r => r.wbNeed) ? ' (the "NEEDS NEW BATCH TICKETS" warning comes off the weekly)' : '') + `.\nCancel = no, nothing printed: the weekly stays as it was.`
         + (keep.length ? `\n\nStill OUT OF DATE, the warning stays on: ${keep.map(r => r.projectNumber + ' cast ' + r.castingNumber).join(', ')}.` : '');
-    if (!window.confirm(ask)) { $('wb-status').textContent += ' Not recorded for the shop (you answered that nothing printed).'; return; }
+    const board = S.boardStatus || '';
+    if (!window.confirm(ask)) { $('wb-status').textContent = board + ' Not recorded for the shop (you answered that nothing printed).'; return; }
+    $('wb-status').textContent = board;
     try {
         const res = await recordWeekPrints(lines.map(r => ({ castingId: r.casting.id, day: r.split ? r.split.n : 1, of: r.split ? r.split.of : 1, split: !!r.split, clear: r.stale?.verdict !== 'changed' })));
+        S.shopRecorded = true;
         try { localStorage.setItem('weekBatchPrinted', String(Date.now())); } catch (_) { /* the weekly picks it up on its next refresh */ }
         $('wb-status').textContent += ` Recorded for the shop: ${res.printed} casting${res.printed === 1 ? '' : 's'} printed from the weekly` + (res.cleared ? `, ${res.cleared} warning${res.cleared === 1 ? '' : 's'} taken off` : '') + (keep.length ? `, ${keep.length} still out of date` : '') + '.';
     } catch (err) {
@@ -396,9 +400,8 @@ function wire() {
         window.print();
     });
     window.addEventListener('afterprint', async () => {
-        const first = !S.stamped;
         await stampPrinted();
-        if (first) await recordForShop();
+        if (!S.shopRecorded) await recordForShop();      // asked after every print until the answer is yes
     });
 }
 
