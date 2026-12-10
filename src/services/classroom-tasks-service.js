@@ -57,6 +57,8 @@ export async function loadClassroomTasks(projectNumber) {
  * @param {string} [task.assignee]
  * @param {boolean} [task.is_completed]
  * @param {number} [task.sort_order]
+ * @param {string} [task.id] - the row's id when the caller has to know it before the row exists (2026-12-10: on a
+ *   phased job the task's phase link is stored first, under this id); left out = the database makes one
  * @returns {Promise<Object>} the created row
  */
 export async function createClassroomTask(task) {
@@ -74,6 +76,7 @@ export async function createClassroomTask(task) {
         is_completed: !!task.is_completed,
         sort_order: typeof task.sort_order === 'number' ? task.sort_order : 0
     };
+    if (task.id) payload.id = task.id;
 
     const { data, error } = await client
         .from(TABLE)

@@ -128,7 +128,7 @@ import {
     updateClassroomTask,
     deleteClassroomTask,
     setClassroomTasksOrder
-} from '../../services/classroom-tasks-service.js';
+} from '../../services/classroom-tasks-service.js?v=20261210-1';
 import { renderCastingLayout, computeLayoutRects, parseDimension, resolveBase, tableBlockRects, buildForms, packPieces, CASTING_AREAS } from './casting-layout.js?v=20261208-1';
 import { LAYOUT_FORMS_PREFIX, normLayoutForms, layoutFormsStore, baseIgnored, basePcs, pcsPerBase, layoutFormsBasesText, newBaseId } from '../../utils/layout-forms.js?v=20261208-2';
 import { attachLayoutDrag } from './casting-layout-drag.js?v=20261208-1';
@@ -856,6 +856,9 @@ function setActiveTab(tab) {
     if (tab === 'cr-notes') {
         // Make sure the active classroom sub-tab matches state, then size visible textareas.
         setActiveClassroom(currentClassroom);
+        // The task lists belong to the phase on screen (2026-12-10): draw them for it; read the phase links first when
+        // they were not read yet (phases switched on since the job was opened).
+        if (crPhasesOn() && !crLinksReady()) loadAndRenderClassroomTasks(); else renderClassroomTasksAll();
     }
     const printBtn = document.getElementById('pp-print-btn');
     if (printBtn) {
@@ -2903,19 +2906,76 @@ function ensureInventorySortables() {
 }
 
 // ---------- Classroom Tasks (CR Notes tab) ----------
+// PER PHASE on a phased job (user 2026-12-10: "set up the portal, classroom tasks to be per phase"). The tasks stay in
+// project_classroom_tasks (that table has no phase column); which phase a task belongs to is one settings row per
+// task, stored without SQL: key "cr_task_phase:<taskId>", value { phase_id, project_number }. A task with no row (made
+// before this, or whose phase was deleted) belongs to the whole job: it shows in every phase, in an amber group, until
+// it is moved into a phase or deleted - nothing is moved or guessed. A job without phases works as before. Test copies
+// use their own keys so a try never reaches a real job's links.
+const CR_TASK_PHASE_PREFIX = (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /\/Weekly-test\//i.test(location.pathname))
+    ? 'cr_task_phase_test:' : 'cr_task_phase:';
+let crTaskPhase = new Map();        // task id -> phase id, as stored
+let crTaskPhaseFor = null;          // the job the links were read for
+let crTaskPhaseRead = false;        // the links of that job were really read (they are not read while phases are off)
+let crTaskPhaseFailed = false;      // the last read of the links failed: the lists stay closed, nothing is guessed
+
+function crPhasesOn() { return !!(currentProjectNumber && currentPhasesEnabled && currentPhaseId && currentPhases.some(p => p.id === currentPhaseId)); }
+/** The links of the job on screen were read: only then can a phased job's lists be drawn or added to. */
+function crLinksReady() { return crTaskPhaseRead && !crTaskPhaseFailed && crTaskPhaseFor === currentProjectNumber; }
+function crPhaseName() { return currentPhases.find(p => p.id === currentPhaseId)?.phase_name || 'this phase'; }
+/** The phase a task belongs to, or null = the whole job (no link, or a link to a phase that is gone). */
+function crPhaseOfTask(t) { const pid = crTaskPhase.get(t.id); return pid && currentPhases.some(p => p.id === pid) ? pid : null; }
+function crSorted(list) { return list.slice().sort((a, b) => ((a.sort_order ?? 0) - (b.sort_order ?? 0)) || (a.created_at || '').localeCompare(b.created_at || '')); }
+/** What one classroom shows. Job without phases: { mine: all }. Phased job: { mine: this phase's, job: the whole job's }. */
+function crTasksOf(num) {
+    const all = crSorted(currentClassroomTasks.filter(t => Number(t.classroom) === Number(num)));
+    if (!crPhasesOn()) return { mine: all, job: [] };
+    return { mine: all.filter(t => crPhaseOfTask(t) === currentPhaseId), job: all.filter(t => crPhaseOfTask(t) === null) };
+}
+/** Text typed into a task a moment ago and not stored yet: kept (and stored now) before a list is drawn again. */
+function crFlushTaskSaves() {
+    for (const [id, timer] of [...classroomTaskSaveTimers]) {
+        clearTimeout(timer); classroomTaskSaveTimers.delete(id);
+        const card = document.querySelector(`.pp-cr-task-card[data-task-id="${id}"]`);
+        const task = currentClassroomTasks.find(x => x.id === id);
+        if (!card) continue;
+        if (task) {
+            task.description = (card.querySelector('input[data-field="description"]')?.value || '').trim();
+            task.assignee = (card.querySelector('input[data-field="assignee"]')?.value || '').trim();
+        }
+        handleSaveClassroomTask(id);
+    }
+}
 
 async function loadAndRenderClassroomTasks() {
-    if (!currentProjectNumber) {
+    const pn = currentProjectNumber;
+    if (!pn) {
         currentClassroomTasks = [];
+        crTaskPhase = new Map(); crTaskPhaseFor = null; crTaskPhaseRead = false; crTaskPhaseFailed = false;
         renderClassroomTasksAll();
         return;
     }
+    let tasks = [];
     try {
-        currentClassroomTasks = await loadClassroomTasks(currentProjectNumber);
+        tasks = await loadClassroomTasks(pn);
     } catch (err) {
         logger.error('[project-portal] loadClassroomTasks failed:', err);
-        currentClassroomTasks = [];
+        tasks = [];
     }
+    let links = new Map(), read = false, failed = false;
+    if (currentPhasesEnabled && currentPhases.length) {
+        try {
+            const got = await loadSettingRows(tasks.map(t => CR_TASK_PHASE_PREFIX + t.id), { strict: true });
+            links = new Map([...got].map(([k, v]) => [k.slice(CR_TASK_PHASE_PREFIX.length), String((v && v.phase_id) || '')]).filter(([, pid]) => pid));
+            read = true;
+        } catch (e) {
+            logger.warn('[project-portal] the phases of the classroom tasks could not be read', e);
+            failed = true;
+        }
+    }
+    if (currentProjectNumber !== pn) return;
+    currentClassroomTasks = tasks;
+    crTaskPhase = links; crTaskPhaseFor = pn; crTaskPhaseRead = read; crTaskPhaseFailed = failed;
     renderClassroomTasksAll();
 }
 
@@ -2923,41 +2983,9 @@ function renderClassroomTasksAll() {
     ['1', '2', '3'].forEach(num => renderClassroomTasks(num));
 }
 
-function renderClassroomTasks(num) {
-    const list = document.getElementById(`pp-cr-tasks-list-${num}`);
-    const empty = document.getElementById(`pp-cr-tasks-empty-${num}`);
-    const needsSave = document.getElementById(`pp-cr-tasks-needs-save-${num}`);
-    if (!list || !empty || !needsSave) return;
-
-    if (!currentProjectNumber) {
-        needsSave.hidden = false;
-        empty.hidden = true;
-        list.hidden = true;
-        list.innerHTML = '';
-        return;
-    }
-    needsSave.hidden = true;
-
-    const tasks = currentClassroomTasks
-        .filter(t => Number(t.classroom) === Number(num))
-        .sort((a, b) => {
-            const ao = a.sort_order ?? 0;
-            const bo = b.sort_order ?? 0;
-            if (ao !== bo) return ao - bo;
-            return (a.created_at || '').localeCompare(b.created_at || '');
-        });
-
-    if (tasks.length === 0) {
-        list.hidden = true;
-        empty.hidden = false;
-        list.innerHTML = '';
-        return;
-    }
-
-    list.hidden = false;
-    empty.hidden = true;
-    list.innerHTML = tasks.map(t => `
-        <div class="pp-cr-task-card${t.is_completed ? ' is-completed' : ''}" data-task-id="${escapeAttr(t.id)}">
+function crTaskCardHtml(t, wholeJob, phaseName) {
+    return `
+        <div class="pp-cr-task-card${t.is_completed ? ' is-completed' : ''}${wholeJob ? ' pp-cr-task-card-old' : ''}" data-task-id="${escapeAttr(t.id)}">
             <div class="pp-cr-task-grip" aria-hidden="true" title="Drag to reorder">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="9" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="18" r="1"/>
@@ -2972,10 +3000,78 @@ function renderClassroomTasks(num) {
                 <input type="text" class="pp-cr-task-assignee-input" data-field="assignee" value="${escapeAttr(t.assignee || '')}" placeholder="Assignee" />
             </div>
             <div class="pp-cr-task-actions">
+                ${!wholeJob && phaseName ? `<select class="pp-cr-task-phase" data-action="cr-task-phase" aria-label="Phase of this task" title="The phase this task belongs to. Pick another phase to move it there.">${currentPhases.map(p => `<option value="${escapeAttr(p.id)}"${p.id === currentPhaseId ? ' selected' : ''}>${escapeHtml(p.phase_name || '')}</option>`).join('')}<option value="">Whole job</option></select>` : ''}
+                ${wholeJob ? `<button class="pp-cr-task-tophase" data-action="cr-to-phase" type="button" title="Make this a task of ${escapeAttr(phaseName)} only. It then stops showing in the other phases.">Move to ${escapeHtml(phaseName)}</button>` : ''}
                 <button class="pp-row-btn pp-row-btn-delete" data-action="delete" type="button" aria-label="Delete task" title="Delete task">&times;</button>
             </div>
         </div>
-    `).join('');
+    `;
+}
+
+function renderClassroomTasks(num) {
+    const list = document.getElementById(`pp-cr-tasks-list-${num}`);
+    const empty = document.getElementById(`pp-cr-tasks-empty-${num}`);
+    const needsSave = document.getElementById(`pp-cr-tasks-needs-save-${num}`);
+    if (!list || !empty || !needsSave) return;
+    crFlushTaskSaves();     // typed a moment ago: kept before the cards are drawn again
+
+    const wrap = list.closest('.pp-cr-tasks-wrap');
+    const title = wrap?.querySelector('.pp-cr-tasks-title');
+    const addBtn = wrap?.querySelector('button[data-cr-add-task]');
+    const emptyP = empty.querySelector('p');
+    let old = document.getElementById(`pp-cr-tasks-old-${num}`);
+    if (!old && wrap) {
+        old = document.createElement('div');
+        old.id = `pp-cr-tasks-old-${num}`; old.className = 'pp-cr-tasks-old'; old.hidden = true;
+        wrap.appendChild(old);
+    }
+    const hideOld = () => { if (old) { old.hidden = true; old.innerHTML = ''; } };
+    const phased = crPhasesOn();
+    const name = phased ? crPhaseName() : '';
+    if (title) title.innerHTML = phased ? `Tasks &mdash; ${escapeHtml(name)} <span class="pp-cr-tasks-scope">this phase only</span>` : 'Tasks';
+    if (addBtn) addBtn.disabled = false;
+
+    if (!currentProjectNumber) {
+        needsSave.hidden = false;
+        empty.hidden = true;
+        list.hidden = true;
+        list.innerHTML = '';
+        hideOld();
+        return;
+    }
+    needsSave.hidden = true;
+
+    if (phased && !crLinksReady()) {
+        // which phase each task belongs to is not known: show none instead of guessing
+        list.hidden = true; list.innerHTML = '';
+        empty.hidden = false;
+        if (emptyP) emptyP.textContent = crTaskPhaseFailed ? 'The tasks could not be read just now. Open the tab again in a moment.' : 'Reading the tasks…';
+        if (addBtn) addBtn.disabled = true;
+        hideOld();
+        return;
+    }
+
+    const { mine, job } = crTasksOf(num);
+    if (emptyP) emptyP.textContent = phased ? `No tasks yet for ${name}.` : 'No tasks yet.';
+    if (mine.length === 0) {
+        list.hidden = true;
+        empty.hidden = false;
+        list.innerHTML = '';
+    } else {
+        list.hidden = false;
+        empty.hidden = true;
+        list.innerHTML = mine.map(t => crTaskCardHtml(t, false, name)).join('');
+    }
+    if (old) {
+        old.hidden = job.length === 0;
+        old.innerHTML = job.length === 0 ? '' : `
+            <div class="pp-cr-tasks-old-head">
+                <span class="pp-cr-tasks-old-title">Tasks for the whole job</span>
+                <span class="pp-cr-tasks-old-hint">Not in a phase: they show in every phase until they are moved or deleted.</span>
+                ${job.length > 1 ? `<button type="button" class="pp-cr-task-tophase" data-action="cr-all-to-phase" data-classroom="${escapeAttr(num)}" title="Make all ${job.length} tasks of this group tasks of ${escapeAttr(name)} only">Move all ${job.length} to ${escapeHtml(name)}</button>` : ''}
+            </div>
+            <div class="pp-cr-tasks-list">${job.map(t => crTaskCardHtml(t, true, name)).join('')}</div>`;
+    }
 
     ensureClassroomTasksSortable(num);
 }
@@ -3008,14 +3104,12 @@ function ensureClassroomTasksSortable(num) {
             const newIdx = evt.newIndex;
             if (oldIdx === newIdx || oldIdx === undefined || newIdx === undefined) return;
 
-            // Reorder within this classroom only.
-            const inClassroom = currentClassroomTasks.filter(t => Number(t.classroom) === Number(num));
-            const others = currentClassroomTasks.filter(t => Number(t.classroom) !== Number(num));
-            const reordered = inClassroom.slice();
+            // Reorder within the list on screen only: this classroom, and on a phased job this phase.
+            const reordered = crTasksOf(num).mine;
             const [moved] = reordered.splice(oldIdx, 1);
+            if (!moved) return;
             reordered.splice(newIdx, 0, moved);
             reordered.forEach((t, idx) => { t.sort_order = idx; });
-            currentClassroomTasks = [...others, ...reordered];
 
             try {
                 await setClassroomTasksOrder(reordered.map(t => t.id));
@@ -3030,20 +3124,42 @@ function ensureClassroomTasksSortable(num) {
 
 async function handleAddClassroomTaskClick(num) {
     if (!currentProjectNumber) return;
-    const inClassroom = currentClassroomTasks.filter(t => Number(t.classroom) === Number(num));
-    const sortOrder = inClassroom.length > 0
-        ? Math.max(...inClassroom.map(t => t.sort_order ?? 0)) + 1
+    const pn = currentProjectNumber;
+    const phased = crPhasesOn();
+    if (phased && !crLinksReady()) { showToast('The tasks are still being read. Try again in a moment.', 'error'); return; }
+    crFlushTaskSaves();
+    const { mine } = crTasksOf(num);
+    const sortOrder = mine.length > 0
+        ? Math.max(...mine.map(t => t.sort_order ?? 0)) + 1
         : 0;
+    const pid = phased ? currentPhaseId : null;
+    // On a phased job the task's id is made here, and its phase link is stored BEFORE the task: another screen that
+    // reloads on the new task then finds its phase already there.
+    const newId = pid && window.crypto && typeof window.crypto.randomUUID === 'function' ? window.crypto.randomUUID() : null;
+    const link = pid ? { phase_id: pid, project_number: pn } : null;
     try {
-        const created = await createClassroomTask({
-            project_number: currentProjectNumber,
-            classroom: Number(num),
-            description: '',
-            assignee: '',
-            is_completed: false,
-            sort_order: sortOrder
-        });
+        if (newId) await setSettingRow(CR_TASK_PHASE_PREFIX + newId, link);
+        let created;
+        try {
+            created = await createClassroomTask({
+                ...(newId ? { id: newId } : {}),
+                project_number: pn,
+                classroom: Number(num),
+                description: '',
+                assignee: '',
+                is_completed: false,
+                sort_order: sortOrder
+            });
+        } catch (err) {
+            if (newId) setSettingRow(CR_TASK_PHASE_PREFIX + newId, null).catch(() => { /* a link to no task is read by nothing */ });
+            throw err;
+        }
         if (created) {
+            if (pid && created.id !== newId) {      // the database gave the task another id: link that one
+                await setSettingRow(CR_TASK_PHASE_PREFIX + created.id, link);
+                if (newId) setSettingRow(CR_TASK_PHASE_PREFIX + newId, null).catch(() => { /* harmless */ });
+            }
+            if (pid) crTaskPhase.set(created.id, pid);
             currentClassroomTasks.push(created);
             renderClassroomTasks(num);
             // Focus the new task's description input for immediate typing.
@@ -3055,6 +3171,32 @@ async function handleAddClassroomTaskClick(num) {
         logger.error('[project-portal] add classroom task failed:', err);
         showToast('Add task failed: ' + (err.message || err), 'error');
     }
+}
+
+/** Tasks of one classroom go to a phase (pid; left out = the phase on screen) or back to the whole job (pid null). */
+async function crMoveTasksToPhase(ids, num, pid = currentPhaseId) {
+    if (!crPhasesOn() || !crLinksReady() || !ids.length) return;
+    if (pid && !currentPhases.some(p => p.id === pid)) return;
+    const name = pid ? (currentPhases.find(p => p.id === pid)?.phase_name || 'the phase') : 'the whole job', pn = currentProjectNumber;
+    crFlushTaskSaves();
+    try {
+        for (const id of ids) {
+            await setSettingRow(CR_TASK_PHASE_PREFIX + id, pid ? { phase_id: pid, project_number: pn } : null);
+            if (pid) crTaskPhase.set(id, pid); else crTaskPhase.delete(id);
+        }
+        // They go to the end of the list they join. This write on the tasks themselves is also what other open screens hear.
+        const there = crSorted(currentClassroomTasks.filter(t => Number(t.classroom) === Number(num) && crPhaseOfTask(t) === (pid || null)));
+        const order = [...there.filter(t => !ids.includes(t.id)), ...there.filter(t => ids.includes(t.id))];
+        order.forEach((t, i) => { t.sort_order = i; });
+        await setClassroomTasksOrder(order.map(t => t.id));
+        showToast(ids.length === 1 ? `Task moved to ${name}.` : `${ids.length} tasks moved to ${name}.`, 'success');
+    } catch (err) {
+        logger.error('[project-portal] move classroom task to phase failed:', err);
+        showToast('The task was not moved: ' + (err.message || err), 'error');
+        await loadAndRenderClassroomTasks();
+        return;
+    }
+    if (currentProjectNumber === pn) renderClassroomTasks(num);
 }
 
 async function handleSaveClassroomTask(id) {
@@ -3084,7 +3226,7 @@ function scheduleClassroomTaskSave(id) {
     if (!id) return;
     const prev = classroomTaskSaveTimers.get(id);
     if (prev) clearTimeout(prev);
-    const t = setTimeout(() => handleSaveClassroomTask(id), 600);
+    const t = setTimeout(() => { classroomTaskSaveTimers.delete(id); handleSaveClassroomTask(id); }, 600);
     classroomTaskSaveTimers.set(id, t);
 }
 
@@ -3112,6 +3254,9 @@ async function handleDeleteClassroomTask(id) {
     if (!confirm(`Delete "${label}"?`)) return;
     try {
         await deleteClassroomTask(id);
+        const pending = classroomTaskSaveTimers.get(id);
+        if (pending) { clearTimeout(pending); classroomTaskSaveTimers.delete(id); }
+        if (crTaskPhase.has(id)) { crTaskPhase.delete(id); setSettingRow(CR_TASK_PHASE_PREFIX + id, null).catch(() => { /* a link to no task is read by nothing */ }); }
         currentClassroomTasks = currentClassroomTasks.filter(x => x.id !== id);
         renderClassroomTasks(String(t.classroom));
         showToast('Task deleted.');
@@ -11280,6 +11425,7 @@ function wireEvents() {
                 scheduleClassroomTaskSave(taskCard.getAttribute('data-task-id'));
                 return;
             }
+            if (taskCard) return;     // the rest of a task card (tick box, phase box) is saved by the task's own flow, never with the job
             // Auto-grow textareas as content is typed
             if (e.target.classList.contains('pp-cr-textarea')) {
                 autoGrowTextarea(e.target);
@@ -11289,10 +11435,16 @@ function wireEvents() {
         crNotesPanel.addEventListener('change', (e) => {
             // Checkbox toggle on a classroom task — immediate save, no debounce.
             const taskCard = e.target.closest('.pp-cr-task-card[data-task-id]');
+            if (taskCard && e.target.matches('select[data-action="cr-task-phase"]')) {      // the task goes to another phase / the whole job
+                const task = currentClassroomTasks.find(t => t.id === taskCard.getAttribute('data-task-id'));
+                if (task) crMoveTasksToPhase([task.id], String(task.classroom), e.target.value || null);
+                return;
+            }
             if (taskCard && e.target.matches('input[data-field="is_completed"]')) {
                 handleToggleClassroomTaskComplete(taskCard.getAttribute('data-task-id'), e.target.checked);
                 return;
             }
+            if (taskCard) return;     // a task's text boxes save themselves (2026-12-10): the job is not saved with them
             scheduleProjectInfoSave();
         });
 
@@ -11317,6 +11469,18 @@ function wireEvents() {
             });
         });
 
+        // Classroom tasks: a whole-job task (or all of a classroom's) becomes a task of the phase on screen
+        crNotesPanel.addEventListener('click', (e) => {
+            const one = e.target.closest('button[data-action="cr-to-phase"]');
+            if (one) {
+                const card = one.closest('.pp-cr-task-card[data-task-id]');
+                const task = card && currentClassroomTasks.find(t => t.id === card.getAttribute('data-task-id'));
+                if (task) crMoveTasksToPhase([task.id], String(task.classroom));
+                return;
+            }
+            const all = e.target.closest('button[data-action="cr-all-to-phase"]');
+            if (all) { const num = all.dataset.classroom; crMoveTasksToPhase(crTasksOf(num).job.map(t => t.id), num); }
+        });
         // Classroom tasks: row delete (event delegation across all 3 lists)
         crNotesPanel.addEventListener('click', (e) => {
             const btn = e.target.closest('button[data-action="delete"]');
@@ -14985,6 +15149,7 @@ function handlePhaseSwitch(phaseId) {
         renderApprovals();
     } else if (currentTab === 'cr-notes') {
         renderClassroomMs();
+        renderClassroomTasksAll();      // the classroom tasks are per phase (2026-12-10)
     }
     // The Releasability bar lists the castings of the phase in view — rebuild it for the new phase.
     if (msFloatEl) msFloatEl.dataset.key = '';
