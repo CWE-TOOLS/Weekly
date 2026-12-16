@@ -13,7 +13,9 @@
  *    old value or nothing. Ready (final) castings are skipped
  *    and named — except for the Description (user rule 2026-11-13): no print's change check reads it, so it goes
  *    to every casting, ready ones included, and never touches a milestone. Sizes, volume, face sq ft and colour
- *    stay frozen in a ready casting until "Make changes" is pressed there.
+ *    stay frozen in a ready casting until "Make changes" is pressed there. ONE exception (user rule 2026-12-16):
+ *    a Width / Length measured in Fusion and sent by the Cubic Calculator always replaces what the portal holds,
+ *    in every casting row of the type, ready castings included. Castings already poured keep theirs (takeFusionSizes).
  *
  *  - A type that is in no casting yet says so in rose ("not in any casting yet"), on its line and in the title
  *    line of the box, so a type cannot be forgotten (user request 2026-11-16).
@@ -63,6 +65,8 @@ const BASE_FIELDS = ['base_length', 'base_width'];
 const BASE_KEPT = ['base_length', 'base_width', 'base_file', 'base_at'];
 /** Fields no print depends on (not in INV_PRINT_FIELDS of the page): they follow into ready (final) castings too. */
 const FREE_FIELDS = new Set(['description']);
+/** Sizes measured in Fusion: what the Cubic Calculator sends always wins, ready castings included (2026-12-16). */
+const FUSION_SIZES = ['length', 'width'];
 const FIELD_WORDS = { description: 'Description', width: 'Width', length: 'Length', color_log_id: 'Color', cu_ft: 'Cu Ft', ff_sq_ft: 'FF Sq Ft' };
 const OPEN_LIMIT = 10;          // longer lists start folded, like a casting with many rows
 
@@ -93,6 +97,21 @@ function sameVal(a, b) {
     if (sa === sb) return true;
     const na = Number(sa), nb = Number(sb);
     return sa !== '' && sb !== '' && Number.isFinite(na) && Number.isFinite(nb) && na === nb;
+}
+/** Width / Length the way they are typed here (85.5, 85 1/2, 85-1/2"): in sixteenths of an inch; null = not a plain size. */
+function sixteenths(v) {
+    const s = String(v ?? '').replace(/["\u2033]/g, '').trim();
+    let m = s.match(/^(\d+(?:\.\d+)?)$/);
+    if (m) return Math.round(Number(m[1]) * 16);
+    m = s.match(/^(?:(\d+)(?:\s*-\s*|\s+))?(\d+)\s*\/\s*(\d+)$/);
+    return m && Number(m[3]) ? Math.round((Number(m[1] || 0) + Number(m[2]) / Number(m[3])) * 16) : null;
+}
+/** sameVal, but a Width / Length written another way (85.5 and 85-1/2") is the same size. */
+function sameFieldVal(f, a, b) {
+    if (sameVal(a, b)) return true;
+    if (!FUSION_SIZES.includes(f)) return false;
+    const x = sixteenths(a), y = sixteenths(b);
+    return x !== null && y !== null && x === y;
 }
 function parseField(f, raw) {
     const s = String(raw ?? '').trim();
@@ -357,7 +376,7 @@ function fieldNote(e, f) {
     const seen = spread(e.type, f);
     const list = seen.map(s => `${showVal(f, s.value)} (Cast ${[...s.casts].join(', ')})`).join(' · ');
     if (blank(e[f])) return seen.length > 1 ? { ph: 'differs', title: `The castings hold different values: ${list}`, off: false } : { ph: '', title: '', off: false };
-    const others = seen.filter(s => !sameVal(s.value, e[f]));
+    const others = seen.filter(s => !sameFieldVal(f, s.value, e[f]));
     return others.length ? { ph: '', title: `Some castings hold another value: ${others.map(s => `${showVal(f, s.value)} (Cast ${[...s.casts].join(', ')})`).join(' · ')}`, off: true } : { ph: '', title: '', off: false };
 }
 // ---------- Projected Sq Ft (2026-11-19) ----------
@@ -773,26 +792,42 @@ async function rowFieldCommitted(itemId, castingId, f, beforeRaw, nowRaw) {
 // value when its box is blank or still holds what the master held before: the rule a value typed in a casting row
 // already travels by. A row holding anything else was different on purpose and stays (the casting's pill and "Get
 // the latest from master" offer it, asked first). Ready (final) castings are never touched: "Make changes" first.
-let fusionBusy = false;
+//
+// WIDTH AND LENGTH ARE THE EXCEPTION (2026-12-16). user: "i need fusion's send-over of L and W to always overwrite
+// what's on the portal. i need it to overwrite even in "locked" casts". The add-in measures the body named Concrete
+// (longest side = Length, the middle one = Width) and leaves width / length in fusion_prev with EVERY send, also when
+// the master already held that size. Here they go on every casting row of the type, whatever the row held, through
+// the ready (final) lock too; the casting stays ready. Left alone: a row that already holds the size, however it is
+// written, and every casting that is already POURED (user, same day: "leave poured casts alone"): it keeps the size
+// it was cast at. While the cast days cannot be read nothing is written. What could not be written keeps its note on
+// the list and is tried again at the next load.
+let fusionBusy = false, fusionAgain = false;
 export function typeMasterTakeFusion() {
-    if (!ctx || !typeMasterActive() || fusionBusy || !named().some(e => e.fusion_prev)) return Promise.resolve();
+    if (!ctx || !typeMasterActive() || !named().some(e => e.fusion_prev)) return Promise.resolve();
+    if (fusionBusy) { fusionAgain = true; return Promise.resolve(); }     // another send arrived meanwhile: looked at when this one is done
     return ctx.trackSave(takeFusionValues());
 }
 async function takeFusionValues() {
     fusionBusy = true;
     try {
         let rows = 0;
-        for (const e of named().filter(x => x.fusion_prev)) {
+        const sent = named().filter(x => x.fusion_prev);
+        const key = storeKey, sizes = await takeFusionSizes(sent);
+        if (storeKey !== key) return;
+        rows += sizes.rows;
+        for (const e of sent) {
             const prev = e.fusion_prev;
             for (const f of SYNC_FIELDS) {
-                if (!Array.isArray(prev[f]) || blank(e[f])) continue;
+                if (FUSION_SIZES.includes(f) || !Array.isArray(prev[f]) || blank(e[f])) continue;
                 const targets = rowsOfType(e.type).filter(t => !ctx.isFinal(t.casting.id) && !sameVal(t.row[f], e[f])
                     && (blank(t.row[f]) || prev[f].some(p => !blank(p) && sameVal(t.row[f], p))));
                 if (targets.length) rows += await applyToRows(targets, f, e[f], `From Fusion — ${FIELD_WORDS[f]} of ${e.type} = ${showVal(f, e[f])}`);
             }
             const id = e.id;
-            delete e.fusion_prev;
-            pendingOps.push((l) => { const x = l.find(y => y.id === id); if (x) delete x.fusion_prev; });
+            const again = sizes.failed.has(id) ? Object.fromEntries(FUSION_SIZES.filter(f => Array.isArray(prev[f])).map(f => [f, prev[f]])) : null;
+            const settle = (x) => { if (again) x.fusion_prev = { ...again }; else delete x.fusion_prev; };
+            settle(e);
+            pendingOps.push((l) => { const x = l.find(y => y.id === id); if (x) settle(x); });
             clearTimeout(saveTimer);
             saveTimer = setTimeout(flush, 350);
         }
@@ -802,7 +837,75 @@ async function takeFusionValues() {
         logger.error('[type-master] values from Fusion not carried to the castings:', err);
     } finally {
         fusionBusy = false;
+        if (fusionAgain) { fusionAgain = false; setTimeout(typeMasterTakeFusion, 1500); }
     }
+}
+
+/**
+ * The Width / Length of these types, as measured in Fusion, on every casting row of the type: ready castings too,
+ * poured ones never.
+ * Returns { rows: saved, failed: ids of the types with a row that could not be saved }.
+ */
+async function takeFusionSizes(entries) {
+    const failed = new Set(), touched = new Set(), done = [], kept = new Set(), key = storeKey;
+    let rows = 0;
+    const jobsFor = (poured) => {
+        const jobs = new Map();
+        for (const e of entries) {
+            const fields = FUSION_SIZES.filter(f => Array.isArray(e.fusion_prev[f]) && !blank(e[f]));
+            if (!fields.length) continue;
+            for (const { casting, row } of rowsOfType(e.type)) {
+                const patch = {};
+                for (const f of fields) if (!sameFieldVal(f, row[f], e[f])) patch[f] = e[f];
+                if (!Object.keys(patch).length) continue;
+                if (poured.has(casting.id)) { kept.add(casting.casting_number || '?'); continue; }
+                const k = casting.id + '|' + e.id + '|' + JSON.stringify(patch);
+                if (!jobs.has(k)) jobs.set(k, { casting, e, patch, rows: [] });
+                jobs.get(k).rows.push(row);
+            }
+        }
+        return jobs;
+    };
+    const wanted = jobsFor(new Set());
+    if (!wanted.size) return { rows, failed };
+    const poured = await ctx.pouredCastings();
+    if (storeKey !== key) return { rows, failed };
+    if (!poured) {
+        for (const job of wanted.values()) failed.add(job.e.id);
+        ctx.toast('The sizes from Fusion are on the type master list, not on the castings yet: the cast days could not be read. They follow the next time this tab opens.', 'error', 9000);
+        return { rows, failed };
+    }
+    const jobs = jobsFor(poured), ready = new Set();
+    for (const job of jobs.values()) {
+        if (storeKey !== key) break;                 // another job or phase was opened: the note stays on the list, the rest follows at the next visit
+        const { casting, e, patch } = job, keys = Object.keys(patch);
+        const was = job.rows.map(r => Object.fromEntries(keys.map(f => [f, r[f]])));
+        try {
+            if (!ready.has(casting.id)) { await ctx.beforeSizes(casting.id); ready.add(casting.id); }     // the print lights first: they compare with the sizes as printed
+            job.rows.forEach(r => { Object.assign(r, patch); for (const f of keys) setRowDom(r.id, f, patch[f]); });
+            const c = await client();
+            for (let i = 0; i < job.rows.length; i += 80) {
+                const { error } = await c.from('casting_inventory').update(patch).in('id', job.rows.slice(i, i + 80).map(r => r.id));
+                if (error) throw error;
+            }
+            rows += job.rows.length;
+            touched.add(casting.id);
+            try { ctx.sizesSaved(casting.id); } catch (err) { logger.warn('[type-master] sizesSaved failed:', err); }
+            done.push({ type: e.type, size: `${showVal('length', e.length)} x ${showVal('width', e.width)}`, cast: casting.casting_number || '?' });
+        } catch (err) {
+            job.rows.forEach((r, i) => { Object.assign(r, was[i]); for (const f of keys) setRowDom(r.id, f, was[i][f]); });
+            failed.add(e.id);
+            logger.error('[type-master] size from Fusion not saved:', err);
+        }
+    }
+    if (touched.size && storeKey === key) { try { await ctx.sizesChanged([...touched]); } catch (err) { logger.warn('[type-master] sizesChanged failed:', err); } }
+    const byType = new Map();
+    for (const d of done) { const k = `${d.type} = ${d.size}`; if (!byType.has(k)) byType.set(k, new Set()); byType.get(k).add(d.cast); }
+    const parts = [...byType].map(([k, casts]) => `From Fusion \u2014 L x W of ${k} in Cast ${[...casts].sort(natural).join(', ')}.`);
+    if (kept.size) parts.push(`Already poured, kept as cast: Cast ${[...kept].sort(natural).join(', ')}.`);
+    if (failed.size) parts.push('Some rows could not be saved; they are tried again the next time this tab opens.');
+    if (parts.length) ctx.toast(parts.join(' '), failed.size ? 'error' : 'success', failed.size ? 9000 : 6000);
+    return { rows, failed };
 }
 
 // ---------------------------------------------------------------- "Get the latest from master" on a casting
@@ -843,7 +946,7 @@ function fillPlan(castingId) {
         const e = findType(row.type);
         for (const f of SYNC_FIELDS) {
             if (!blank(row[f])) {
-                if (e && !blank(e[f]) && !sameVal(row[f], e[f])) news.push({ row, f, value: e[f], was: row[f] });
+                if (e && !blank(e[f]) && !sameFieldVal(f, row[f], e[f])) news.push({ row, f, value: e[f], was: row[f] });
                 continue;
             }
             const k = knownValue(row.type, f, cache);
@@ -1353,6 +1456,7 @@ async function commitTypePick(sel) {
 /**
  * @param {Object} c page hooks: castings() (those of the active phase on a phased job), scope(), inventoryOf(id), colorLogs(), colorSelectHtml(id, opts), isFinal(castingId),
  *   updateItem(rowId, fields), editBlocked(casting, mutate), afterChange(castingId), syncTracking(), renderCastings(),
+ *   pouredCastings() (ids, null = cast days unknown), beforeSizes(castingId), sizesSaved(castingId), sizesChanged([castingIds]) around a Width / Length from Fusion written through the lock,
  *   saveRow(rowId, castingId), recordEdit(el), toast(msg, kind, ms), escapeHtml(s), trackSave(promise)
  */
 export function initTypeMaster(c) {

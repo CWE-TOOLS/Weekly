@@ -200,6 +200,25 @@ export async function updateComponent(componentId, fields) {
 }
 
 /**
+ * Width / Length of many panels at once (2026-12-16), in place: ids, marks and crates are not touched.
+ * @param {string[]} ids
+ * @param {{width?: string|null, length?: string|null}} fields
+ */
+export async function updateComponentSizes(ids, fields) {
+    if (!ids || !ids.length) return;
+    const client = await getClient();
+    if (!client) throw new Error('Supabase client unavailable');
+    const payload = {};
+    if (fields.width !== undefined) payload.width = cleanText(fields.width);
+    if (fields.length !== undefined) payload.length = cleanText(fields.length);
+    if (!Object.keys(payload).length) return;
+    for (let i = 0; i < ids.length; i += 80) {
+        const { error } = await client.from(TABLE).update(payload).in('id', ids.slice(i, i + 80));
+        if (error) { logger.error('[tracking] updateComponentSizes error:', error); throw error; }
+    }
+}
+
+/**
  * Delete a component by id.
  * @param {string} componentId
  */

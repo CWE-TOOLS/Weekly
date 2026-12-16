@@ -48,10 +48,11 @@ import {
     loadTrackingStateForCasting,
     applyTrackingStateForCasting,
     updateComponent,
+    updateComponentSizes,
     setComponentProduced,
     setComponentsProducedBulk,
     setComponentRejected
-} from '../../services/tracking-service.js';
+} from '../../services/tracking-service.js?v=20261216-1';
 import {
     loadCratesForProject,
     createCrate,
@@ -154,7 +155,7 @@ import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from 
 import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261207-8';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
 import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261214-1';
-import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261214-1';
+import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261216-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
@@ -6515,6 +6516,61 @@ async function ciUnlock(castingId) {
     if (currentCastingInventoryLoadedFor === currentProjectNumber) note = marksUpgraded(note, getInventoryFor(castingId)) || note;
     await msSet(castingId, 'Casting Inventory', MS.ORANGE, { locked: false, note, stamp: true });
     renderCastings();
+}
+// ---- Sizes measured in Fusion are written THROUGH the ready (final) lock (2026-12-16) ----
+// user: "i need fusion's send-over of L and W to always overwrite what's on the portal ... even in "locked" casts".
+// The casting stays ready. The lights follow the usual rule: only the prints that use a size react (Jig List, Casting
+// Layout), and sizeJudge turns them green again when the sheet comes out the same.
+/** The castings already poured, which keep the size they were cast at (user, same day: "leave poured casts alone"):
+ *  the weekly's last cast day is over (or, for an old casting the weekly no longer lists, its own cast date), or the
+ *  weekly knows nothing of it and panels are marked produced. null = the weekly did not answer: nobody can tell. */
+async function pouredCastings() {
+    const pn = String(currentProjectNumber || '').trim();
+    const known = () => !!weeklyCastDates && weeklyCastDatesFor === pn && weeklyCastDatesOk;
+    if (!known()) await Promise.race([loadWeeklyCastDates(pn).catch(() => null), new Promise(done => setTimeout(done, 20000))]);
+    if (!known() || String(currentProjectNumber || '').trim() !== pn) return null;
+    return new Set(currentCastings.filter(c => {
+        const state = castDayInfo(c).state;
+        return state === 'done' || (state === 'none' && getComponentsFor(c.id).some(x => x.produced === true));
+    }).map(c => c.id));
+}
+/** Before the sizes of a ready casting change: what ciUnlock does to the print marks at "Make changes". Labels and
+ *  Final Tracking marks from before 2026-12-10 count the sizes and would go orange for nothing; a lock with no marks
+ *  at all takes the inventory as it is now (it was read-only until this moment). */
+async function ciSizesBefore(castingId) {
+    if (!ciLockedById(castingId) || currentCastingInventoryLoadedFor !== currentProjectNumber) return;
+    const r = msRow(castingId, 'Casting Inventory');
+    const base = Object.keys(invBaselines(castingId)).length ? r.note : withInvMark(msNote(r), invMarks(castingId, invOutOfDatePrints(castingId)));
+    const note = marksUpgraded(base, getInventoryFor(castingId)) || base;
+    if (note !== r.note) await msSet(castingId, 'Casting Inventory', r.status, { locked: true, note });
+}
+/** At the end: the tracking panels take the size where they stand (nothing is deleted or renumbered). */
+async function ciSizesAfter(castingIds) {
+    const pn = currentProjectNumber;
+    const order = currentCastings.slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+    const expected = expectedPanelsFor(order, id => getInventoryFor(id));
+    const norm = v => (v === undefined || v === '' ? null : v);
+    for (const id of castingIds) {
+        const current = getComponentsFor(id), want = expected.get(id) || [];
+        const keys = panelPlaceKeys(want), byKey = new Map(keys.map((k, i) => [k, want[i]]));
+        const groups = new Map();
+        panelPlaceKeys(current).forEach((k, i) => {
+            const c = current[i], e = byKey.get(k);
+            if (!e || (norm(c.width) === norm(e.width) && norm(c.length) === norm(e.length))) return;
+            const g = JSON.stringify([e.width, e.length]);
+            if (!groups.has(g)) groups.set(g, { width: e.width, length: e.length, rows: [] });
+            groups.get(g).rows.push(c);
+        });
+        for (const g of groups.values()) {
+            try {
+                await updateComponentSizes(g.rows.map(c => c.id), { width: g.width, length: g.length });
+                g.rows.forEach(c => { c.width = g.width; c.length = g.length; });
+            } catch (err) { logger.warn('[project-portal] panel sizes not written in place (the tracking sync below does it):', err); }
+        }
+        if (currentProjectNumber !== pn) return;
+    }
+    castingIds.forEach(updateCastingInventoryCount);
+    syncTrackingFromInventory();
 }
 /** The two buttons of the Casting Inventory box. attr: 'data-action' (casting card) or 'data-ms' (floating box). */
 function ciActionsHtml(castingId, attr) {
@@ -13192,6 +13248,7 @@ function wireEvents() {
         // 2026-12-11: a size or colour that reaches the rows from the master list reaches the tracking panels too
         // (they are what the Casting Layout, the labels and the tracking sheet read); before, only a rename did.
         afterChange: (castingId) => { msInventoryChanged(castingId); updateCastingInventoryCount(castingId); syncTrackingFromInventory(); },
+        pouredCastings, beforeSizes: ciSizesBefore, sizesSaved: msInventoryChanged, sizesChanged: ciSizesAfter,      // Width / Length from Fusion, ready castings included (2026-12-16)
         syncTracking: syncTrackingFromInventory, renderCastings,
         saveRow: (itemId, castingId) => { const t = inventorySaveTimers.get(itemId); if (t) clearTimeout(t); inventorySaveTimers.delete(itemId); saveInventoryItem(itemId, castingId); },
         recordEdit: (el) => { invRecordEdit(el); el.dataset.before = el.value; el.dataset.beforeLabel = el.selectedOptions?.[0]?.text || ''; },
