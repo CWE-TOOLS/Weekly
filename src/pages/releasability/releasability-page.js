@@ -35,8 +35,8 @@ import {
   VALIDATION,
   STATUS,
   STATUS_DISPLAY
-} from '../../config/releasability-config.js?v=20261208-4';
-import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold, WEEKS_AHEAD_TARGET, weeksAheadOfNow } from './releasability-grid.js?v=20261208-4';
+} from '../../config/releasability-config.js?v=20261217-2';
+import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold, WEEKS_AHEAD_TARGET, weeksAheadOfNow } from './releasability-grid.js?v=20261217-2';
 import { loadAllMilestones, saveMilestone } from '../../services/milestones-service.js';
 
 /** Pull the portal's milestone rows and index them by casting for the grid (AUTO columns). */
@@ -76,7 +76,7 @@ import {
   deleteManualWeek,
   updateManualWeekPositions,
   updateManualWeekName
-} from '../../services/releasability-data-service.js?v=20261208-4';
+} from '../../services/releasability-data-service.js?v=20261217-2';
 import { loadProject } from '../../services/projects-service.js';
 import { loadPhasesForProject } from '../../services/phases-service.js';
 import {
@@ -1277,9 +1277,9 @@ function renderGrid() {
  */
 function setupGridEventDelegation(grid) {
   grid.addEventListener('click', (e) => {
-    // Foldable column (Mitti QC, 2026-11-18): its header folds or opens it; a click on the folded strip only
-    // opens it and never changes a status.
-    const fold = e.target.closest('.tracking-item-header.col-foldable, .status-cell.col-folded');
+    // Foldable columns (Mitti QC 2026-11-18, the Classroom block 2026-12-17): the header or the department band
+    // folds or opens them; a click on a folded strip only opens it and never changes a status.
+    const fold = e.target.closest('.group-header-cell.group-foldable, .tracking-item-header.col-foldable, .status-cell.col-folded');
     if (fold) {
       toggleColumnFold(fold.dataset.trackingItem, grid);
       return;

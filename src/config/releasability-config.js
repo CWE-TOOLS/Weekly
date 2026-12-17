@@ -159,7 +159,13 @@ export function defaultStatusOf(item) {
  * job's colour as a sliver, so a red or orange cell is never hidden. They start folded on every computer
  * until someone opens them there (remembered per browser).
  */
-export const FOLDABLE_ITEMS = ['Mitti QC Template'];
+export const FOLDABLE_ITEMS = ['Classroom #1', 'Classroom #2', 'Classroom #3', 'Mitti QC Template'];
+
+/**
+ * Columns that fold and open together, from their department band or any of their headers (2026-12-17: the
+ * Classroom block). Every item here must also be in FOLDABLE_ITEMS.
+ */
+export const FOLD_TOGETHER = [['Classroom #1', 'Classroom #2', 'Classroom #3']];
 
 /**
  * Default tracking status object for new projects

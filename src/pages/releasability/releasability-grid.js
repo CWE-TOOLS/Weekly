@@ -8,7 +8,7 @@
  */
 
 import { getMonday, getWeekMonth, getWeekOfMonth } from '../../utils/date-utils.js';
-import { TRACKING_ITEMS, TRACKING_ITEM_LABELS, TRACKING_ITEM_ABBREVIATIONS, STATUS, STATUS_DISPLAY, FOLDABLE_ITEMS, defaultStatusOf } from '../../config/releasability-config.js?v=20261208-4';
+import { TRACKING_ITEMS, TRACKING_ITEM_LABELS, TRACKING_ITEM_ABBREVIATIONS, STATUS, STATUS_DISPLAY, FOLDABLE_ITEMS, FOLD_TOGETHER, defaultStatusOf } from '../../config/releasability-config.js?v=20261217-2';
 import { isWeekCollapsed } from './releasability-state.js';
 import { AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, BOARD_TAG_OVERRIDE, MS_TO_BOARD, milestonesApply, MILESTONE_HOW } from '../../config/milestones-config.js';
 
@@ -27,21 +27,29 @@ function milestoneRowFor(project, item) {
 function isAutoRow(project) { return milestonesApply(project.projectNumber); }
 
 // ---------- Folded columns (2026-11-18) ----------
-// A foldable column (FOLDABLE_ITEMS: Mitti QC Template) shrinks to a thin strip when its header is clicked and
-// opens again the same way. The strip keeps each job's colour, so nothing is hidden. Remembered per browser;
-// folded until someone opens it there. Display only: nothing is saved to the database.
-const FOLD_KEY = 'releasability-folded-columns';
+// A foldable column (FOLDABLE_ITEMS: the Classrooms, Mitti QC Template) shrinks to a thin strip when its header is
+// clicked and opens again the same way. The strip keeps each job's colour, so nothing is hidden. Remembered per
+// browser; folded until someone opens it there. Display only: nothing is saved to the database.
+// What is remembered is the list of OPENED columns (2026-12-17), so a column made foldable later starts folded
+// everywhere. The older record listed the folded ones; it is still read for Mitti, the only column it knew.
+const OPEN_KEY = 'releasability-open-columns';
+const OLD_FOLD_KEY = 'releasability-folded-columns';
 let foldedItems = loadFoldedItems();
 function loadFoldedItems() {
+  const folded = new Set(FOLDABLE_ITEMS);
   try {
-    const saved = localStorage.getItem(FOLD_KEY);
-    if (saved) {
-      const list = JSON.parse(saved);
-      if (Array.isArray(list)) return new Set(list.filter(item => FOLDABLE_ITEMS.includes(item)));
+    const open = JSON.parse(localStorage.getItem(OPEN_KEY) || 'null');
+    if (Array.isArray(open)) {
+      open.forEach(item => folded.delete(item));
+    } else {
+      const old = JSON.parse(localStorage.getItem(OLD_FOLD_KEY) || 'null');
+      if (Array.isArray(old) && !old.includes('Mitti QC Template')) folded.delete('Mitti QC Template');
     }
   } catch (e) { /* private window or blocked storage: use the default */ }
-  return new Set(FOLDABLE_ITEMS);
+  return folded;
 }
+/** The columns that fold together with this one (itself included). */
+function foldMates(item) { return FOLD_TOGETHER.find(list => list.includes(item)) || [item]; }
 /** Put the fold state on a rendered grid: column widths, and a class on the header + cells of a folded column. */
 function applyColumnFolds(wrapper) {
   if (!wrapper) return;
@@ -52,6 +60,9 @@ function applyColumnFolds(wrapper) {
   wrapper.querySelectorAll('.tracking-item-header[data-tracking-item], .status-cell[data-tracking-item]').forEach(el => {
     el.classList.toggle('col-folded', foldedItems.has(el.dataset.trackingItem));
   });
+  wrapper.querySelectorAll('.group-header-cell.group-foldable').forEach(el => {
+    el.classList.toggle('group-folded', foldedItems.has(el.dataset.trackingItem));
+  });
 }
 /**
  * Fold or open a column on the grid that is on screen.
@@ -60,8 +71,9 @@ function applyColumnFolds(wrapper) {
  */
 export function toggleColumnFold(item, wrapper) {
   if (!FOLDABLE_ITEMS.includes(item)) return;
-  if (foldedItems.has(item)) foldedItems.delete(item); else foldedItems.add(item);
-  try { localStorage.setItem(FOLD_KEY, JSON.stringify(Array.from(foldedItems))); } catch (e) { /* not remembered, still works */ }
+  const opening = foldedItems.has(item);
+  foldMates(item).forEach(i => { if (opening) foldedItems.delete(i); else foldedItems.add(i); });
+  try { localStorage.setItem(OPEN_KEY, JSON.stringify(FOLDABLE_ITEMS.filter(i => !foldedItems.has(i)))); } catch (e) { /* not remembered, still works */ }
   applyColumnFolds(wrapper);
 }
 
@@ -174,6 +186,13 @@ function createHeaderRow() {
     const groupCell = document.createElement('div');
     groupCell.className = `group-header-cell ${group.className}`;
     groupCell.textContent = group.label;
+    const firstItem = TRACKING_ITEMS[group.startIndex];
+    if (FOLD_TOGETHER.some(list => list[0] === firstItem)) {
+      // The whole department folds from its band (2026-12-17: Classroom)
+      groupCell.classList.add('group-foldable');
+      groupCell.dataset.trackingItem = firstItem;
+      groupCell.title = `${group.label}: click to fold these columns to thin strips, or to open them again. The strips keep each job's colour.`;
+    }
     groupCell.style.gridColumn = `span ${span}`;
     cells.push(groupCell);
   });
@@ -215,16 +234,21 @@ function createHeaderRow() {
     headerCell.dataset.trackingItem = item;   // the key, for per-column styling (Casting Inventory stands out)
     if (FOLDABLE_ITEMS.includes(item)) {
       // Foldable column: the whole header is the switch. Folded, it shows a thin upright name and an arrow.
+      const together = foldMates(item).length > 1;   // its department band carries the arrow for all of them
       headerCell.classList.add('col-foldable');
-      const arrow = document.createElement('span');
-      arrow.className = 'col-fold-arrow';
-      arrow.setAttribute('aria-hidden', 'true');
-      headerCell.insertBefore(arrow, headerCell.firstChild);
+      if (!together) {
+        const arrow = document.createElement('span');
+        arrow.className = 'col-fold-arrow';
+        arrow.setAttribute('aria-hidden', 'true');
+        headerCell.insertBefore(arrow, headerCell.firstChild);
+      }
       const thinName = document.createElement('span');
       thinName.className = 'col-fold-name';
       thinName.textContent = TRACKING_ITEM_ABBREVIATIONS[item] || label;
       headerCell.appendChild(thinName);
-      headerCell.title += '\n\nClick this header to fold the column to a thin strip, or to open it again. The strip keeps each job\'s colour.';
+      headerCell.title += together
+        ? '\n\nClick this header to fold these columns to thin strips, or to open them again. The strips keep each job\'s colour.'
+        : '\n\nClick this header to fold the column to a thin strip, or to open it again. The strip keeps each job\'s colour.';
     }
     if (defaultStatusOf(item) === STATUS.NOT_APPLICABLE) {
       headerCell.title += '\n\nStarts as N/A on a new job: click the cell on the jobs that need it.';

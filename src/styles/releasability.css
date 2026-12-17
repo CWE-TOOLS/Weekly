@@ -820,6 +820,13 @@ html {
 .status-cell.col-folded { margin: 1px 0; border-radius: 3px; cursor: pointer; }
 .status-cell.col-folded .status-icon { display: none; }
 .status-cell.col-folded:hover { transform: none; }
+/* A department that folds from its band (Classroom, 2026-12-17): the band carries the arrow for its columns */
+.group-header-cell.group-foldable { cursor: pointer; white-space: nowrap; }
+.group-header-cell.group-foldable::after { content: "\00AB"; margin-left: 0.4rem; opacity: 0.6; }
+.group-header-cell.group-foldable:hover { filter: brightness(0.95); }
+.group-header-cell.group-foldable:hover::after { opacity: 1; }
+.group-header-cell.group-folded { padding: 0.35rem 0; font-size: 0; letter-spacing: 0; line-height: 1; display: flex; align-items: center; justify-content: center; }
+.group-header-cell.group-folded::after { content: "CLASS \00BB"; margin-left: 0; font-size: 0.68rem; opacity: 0.85; }
 .tracking-mode-tag {
   display: inline-block;
   flex: 0 0 auto;
