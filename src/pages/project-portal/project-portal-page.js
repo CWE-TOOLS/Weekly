@@ -9492,7 +9492,7 @@ function renderTrackSection(casting) {
                         <span>Tracking</span>
                     </button>
                 </div>
-                <span class="pp-track-section-counts"><span class="pp-track-section-count">${count} ${count === 1 ? 'component' : 'components'}</span>${dayGroups ? `<span class="pp-track-section-days" title="This casting is split over its cast days: the labels and the tracking sheet print day by day">${dayGroups.map(g => `Day ${g.n}: ${g.comps.length}`).join(' \u00b7 ')}</span>` : ''}${remakeBadge}</span>
+                <span class="pp-track-section-counts"><span class="pp-track-section-count">${count} ${count === 1 ? 'component' : 'components'}</span>${dayGroups ? `<span class="pp-track-section-days" title="This casting is split over its cast days: the tracking sheet prints day by day">${dayGroups.map(g => `Day ${g.n}: ${g.comps.length}`).join(' \u00b7 ')}</span>` : ''}${remakeBadge}</span>
                 ${rejectedBadge}
                 ${trackMsHtml(casting.id)}
             </div>
@@ -15330,13 +15330,13 @@ async function loadWeeklyCastDates(projectNumber) {
 // A casting the weekly casts on two or more days can be SPLIT: so many pieces of a row on Day 1, so many on Day 2.
 // The split is typed on the Casting Inventory (a Day column per cast day) or made on the Casting Layout tab (send
 // the overflow on, drag a form onto a day); both write the same settings row (src/utils/layout-days.js). Tracking,
-// the labels, the tracking sheet, the layout print and the weekly's Cast and Demold cards all read that one row.
+// the tracking sheet, the layout print and the weekly's Cast and Demold cards all read that one row.
 // The DAYS and their dates always come from the weekly's Cast cards: nothing about dates is typed here.
 let castDaysCfgBy = new Map();     // casting id -> its split (only castings with 2+ cast days are asked for)
 
 // ---- The prints follow the split (2026-12-17) ----
 // user (0383 T10): "RB casting layout didn't change to orange (from green) when the casting inventory got changed from a
-// one day to 2 day casting". Casting Layout, Final Tracking, Labels and Batching Sheets all print day by day, so a split
+// one day to 2 day casting". Casting Layout, Final Tracking and Batching Sheets all print day by day, so a split
 // that changes after the print puts them back to orange. The split is saved apart from the inventory (and can change
 // while the inventory is final), so the [inv:...] marks know nothing of it: it is looked at each time it is saved.
 //   days_printed:<castingId> = { "<milestone>": { stamp, sig, was, set, lost } }
@@ -15350,10 +15350,10 @@ let castDaysCfgBy = new Map();     // casting id -> its split (only castings wit
 const DAYS_PRINTED_PREFIX = (typeof window !== 'undefined' && window.__DAYS_PRINTED_PREFIX) || 'days_printed:';
 const DAYS_CHANGED_NOTE = 'Cast days changed after this was printed — print it again';
 const TICKETS_CHANGED_NOTE = 'Batch tickets changed after this was printed — print it again';      // = BATCH_CHANGED_NOTE of utils/batch-change-watch.js
-const DAY_PRINTS = ['Casting Layout', 'Final Tracking', 'Labels'];
+const DAY_PRINTS = ['Casting Layout', 'Final Tracking'];      // not the Labels: they show no day (user 2026-12-17)
 let daysPrintedBy = new Map();     // casting id -> the record above, as last read
 const daysCheckQueue = new Map();
-/** One split as one print sees it ('whole' = not split). Labels and tracking sheets name each panel; the layout and the
+/** One split as one print sees it ('whole' = not split). The tracking sheets name each panel; the layout and the
  *  batch tickets only depend on how many pieces of each row cast on each day. */
 function daysPrintSig(castingId, store, milestone) {
     const c = currentCastings.find(x => x.id === castingId), nDays = castDatesOf(c).length;
@@ -15361,7 +15361,7 @@ function daysPrintSig(castingId, store, milestone) {
     const cfg = rows.length ? resolveLayoutDays(store, rows) : normLayoutDays(store);
     if (!layoutDaysSplit(cfg, nDays)) return 'whole';
     const on = Object.entries(cfg.assign).filter(([, d]) => d > 1 && d <= nDays);
-    const byPanel = milestone === 'Labels' || milestone === 'Final Tracking' || !rows.length;
+    const byPanel = milestone === 'Final Tracking' || !rows.length;
     const list = byPanel ? on.map(([k, d]) => k + '=' + d)
         : Object.entries(layoutDayRows(Object.fromEntries(on), rows)).flatMap(([id, per]) => Object.entries(per).map(([d, n]) => `${id}=${d}x${n}`));
     return invHash((byPanel ? 'p|' : 'r|') + list.sort().join('|')) + '-' + on.length;
@@ -15395,7 +15395,7 @@ function daysSplitChanged(castingId, before, after, spots = false) {
     const pn = currentProjectNumber;
     const run = () => daysPrintCheck(pn, castingId, before, after, spots).catch(err => {
         logger.error('[milestones] cast-day split: the printed lights could not be checked', err);
-        showToast(`${msCastName(castingId)}: the cast days were saved, but the Releasability Board could not be checked. If the layout, tracking, labels or batch tickets were printed already, print them again.`, 'warning', 12000);
+        showToast(`${msCastName(castingId)}: the cast days were saved, but the Releasability Board could not be checked. If the layout, tracking or batch tickets were printed already, print them again.`, 'warning', 12000);
     });
     daysCheckQueue.set(castingId, (daysCheckQueue.get(castingId) || Promise.resolve()).then(run));
 }
@@ -15720,7 +15720,7 @@ async function applyInvDayInput(castingId, itemId, day, typed) {
     refreshInvDays(castingId, { force: box() });      // the box that was changed shows what was stored (a number that was cut back)
 }
 function handleInvDaysClear(castingId) {
-    if (!window.confirm('Put every piece of this casting back on Day 1?\n\nThe weekly goes back to showing the whole casting on each of its cast days, and Tracking, the labels and the layout go back to one list.')) return;
+    if (!window.confirm('Put every piece of this casting back on Day 1?\n\nThe weekly goes back to showing the whole casting on each of its cast days, and Tracking and the layout go back to one list.')) return;
     return castDaysEnqueue(castingId, async () => {
         const pn = currentProjectNumber;
         const casting = currentCastings.find(c => c.id === castingId);
@@ -17026,18 +17026,6 @@ body { font-family: 'Segoe UI', Arial, sans-serif; color: #000; background: #fff
     overflow: hidden;
     white-space: nowrap;
 }
-.sticker-day {
-    flex: 0 0 auto;
-    align-self: center;
-    margin: 0 0.05in;
-    padding: 1pt 5pt;
-    border: 1.5pt solid #000;
-    border-radius: 3pt;
-    font-size: 11pt;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    white-space: nowrap;
-}
 .sticker-finish {
     display: flex;
     align-items: center;
@@ -17153,11 +17141,8 @@ function buildStickerPrintHtml(casting, components, projectName) {
         ? `${cleanProject} : ${phaseName} · ${castLabel}`
         : `${cleanProject} : ${castLabel}`;
 
-    // A casting split over its cast days (2026-11-20): one pile per day. Each day gets its own title sticker (with the
-    // day and its date) and every panel sticker says its day. Day 1's pile comes out on top.
-    const dayGroups = (castDayGroups(casting, components) || []).filter(g => g.comps.length);
-    const pile = (components, day) => {
-    const dayTag = day ? `<div class="sticker-day">DAY ${day.n}</div>` : '';   // boxed, beside the panel number (the title line has no room)
+    // One pile per casting, whatever its cast days (user 2026-12-17: "get rid of the day tag on the labels ... that way a
+    // few pieces getting their days swapped don't turn the labels orange"). Nothing on a label depends on the split.
     // Inventory summary: group by type, count panels per type.
     // Format mirrors the original sticker maker: "{type} - ({n}pcs)".
     const counts = new Map();
@@ -17168,7 +17153,6 @@ function buildStickerPrintHtml(casting, components, projectName) {
     const inventoryItems = Array.from(counts.entries())
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([t, n]) => `<p>${escapeHtml(t)} - (${n}pcs)</p>`);
-    if (day) inventoryItems.unshift(`<p><b>DAY ${day.n} OF ${day.of} \u00b7 ${escapeHtml(castDayLong(day.date))}</b></p>`);
     inventoryItems.push(`<p>(${components.length}) Pieces Total</p>`);
 
     // Per-panel color resolution; title sticker shows the distinct set.
@@ -17205,19 +17189,14 @@ function buildStickerPrintHtml(casting, components, projectName) {
                 <div class="sticker-content${panelDesc ? ' has-desc' : ''}">
                     <div class="sticker-bottom">${escapeHtml(panel)}</div>
                     ${panelDesc ? `<div class="sticker-desc"><span>${escapeHtml(panelDesc)}</span></div>` : ''}
-                    ${dayTag}
                 </div>
                 <div class="sticker-finish">${escapeHtml(panelColor)}</div>
             </div>
         `;
     }).join('');
 
-    return panelStickers + titleSticker;
-    };
-    const piles = dayGroups.length > 1 ? dayGroups.slice().reverse().map(g => pile(g.comps, g)).join('') : pile(components, dayGroups[0] || null);
-
     return `<!doctype html><html><head><meta charset="utf-8"><title>Stickers — ${escapeHtml(cleanProject)} — ${escapeHtml(castLabel)}</title><style>${STICKER_PRINT_CSS}</style></head><body>
-        ${piles}
+        ${panelStickers}${titleSticker}
         <script>${STICKER_PRINT_AUTOFIT_JS}<\/script>
     </body></html>`;
 }
@@ -17225,7 +17204,9 @@ function buildStickerPrintHtml(casting, components, projectName) {
 async function handlePrintStickers(castingId) {
     if (!castingId) return;
     if (!(await printGate([castingId], 'Labels'))) return;
-    await ensureCastDaysForPrint('the labels will');
+    // the inventory gives a label its description and the print its mark
+    try { if (currentCastingInventoryLoadedFor !== currentProjectNumber) await loadAllInventoryForCurrentProject(); }
+    catch (e) { logger.warn('[project-portal] inventory unavailable for the labels', e); }
     msArmStamp([castingId], 'Labels');
     return handlePrintStickersNow(castingId);
 }
