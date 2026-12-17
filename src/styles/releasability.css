@@ -656,6 +656,7 @@ html {
      Keep --tracking-col the same as the repeat() above. */
   --tracking-col: minmax(62px, 1fr);
   --fold-col: 16px;
+  --fold-col-group: 24px;   /* several columns folded into one strip (Classroom) */
   gap: var(--grid-cell-gap);
   background-color: #E8E7E4;
   width: fit-content;
@@ -826,7 +827,13 @@ html {
 .group-header-cell.group-foldable:hover { filter: brightness(0.95); }
 .group-header-cell.group-foldable:hover::after { opacity: 1; }
 .group-header-cell.group-folded { padding: 0.35rem 0; font-size: 0; letter-spacing: 0; line-height: 1; display: flex; align-items: center; justify-content: center; }
-.group-header-cell.group-folded::after { content: "CLASS \00BB"; margin-left: 0; font-size: 0.68rem; opacity: 0.85; }
+.group-header-cell.group-folded::after { content: "\00BB"; margin-left: 0; font-size: 0.85rem; opacity: 0.85; }
+.col-tucked { display: none !important; }
+.tracking-item-header.col-folded[data-tracking-item="Classroom #1"] { justify-content: center; }
+.status-cell.col-folded[data-fold-status="incomplete"] { background-color: var(--status-incomplete); }
+.status-cell.col-folded[data-fold-status="in_progress"] { background-color: var(--status-in-progress); }
+.status-cell.col-folded[data-fold-status="complete"] { background-color: var(--status-complete); }
+.status-cell.col-folded[data-fold-status="not_applicable"] { background-color: var(--status-not-applicable); }
 .tracking-mode-tag {
   display: inline-block;
   flex: 0 0 auto;

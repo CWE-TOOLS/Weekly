@@ -49,19 +49,43 @@ function loadFoldedItems() {
   return folded;
 }
 /** The columns that fold together with this one (itself included). */
-function foldMates(item) { return FOLD_TOGETHER.find(list => list.includes(item)) || [item]; }
+function foldMates(item) { return FOLD_TOGETHER.find(g => g.items.includes(item))?.items || [item]; }
+/** True for a column that disappears into its first mate's strip while they are folded (Classroom #2 and #3). */
+function isTucked(item) { return foldedItems.has(item) && foldMates(item)[0] !== item; }
+/** One strip for several columns takes the colour of the least finished one, so a red is never hidden. */
+const FOLD_STATUS_ORDER = [STATUS.INCOMPLETE, STATUS.IN_PROGRESS, STATUS.COMPLETE, STATUS.NOT_APPLICABLE];
+function paintFoldStrip(cell) {
+  const mates = foldMates(cell.dataset.trackingItem);
+  if (mates.length < 2 || mates[0] !== cell.dataset.trackingItem) return;
+  if (cell.dataset.ownTitle === undefined) { if (!foldedItems.has(mates[0])) return; cell.dataset.ownTitle = cell.title; }
+  if (!foldedItems.has(mates[0])) {
+    cell.title = cell.dataset.ownTitle;
+    delete cell.dataset.ownTitle;
+    delete cell.dataset.foldStatus;
+    return;
+  }
+  const cells = [cell];
+  while (cells.length < mates.length) cells.push(cells[cells.length - 1].nextElementSibling);
+  cell.dataset.foldStatus = FOLD_STATUS_ORDER.find(st => cells.some(c => c.dataset.status === st)) || STATUS.INCOMPLETE;
+  cell.title = cells.map(c => `${TRACKING_ITEM_LABELS[c.dataset.trackingItem] || c.dataset.trackingItem}: ${STATUS_DISPLAY[c.dataset.status]?.label || c.dataset.status}`).join('\n') + '\n\nClick to open these columns.';
+}
 /** Put the fold state on a rendered grid: column widths, and a class on the header + cells of a folded column. */
 function applyColumnFolds(wrapper) {
   if (!wrapper) return;
   const columns = foldedItems.size
-    ? 'var(--grid-project-column-width) 70px ' + TRACKING_ITEMS.map(item => foldedItems.has(item) ? 'var(--fold-col)' : 'var(--tracking-col)').join(' ')
+    ? 'var(--grid-project-column-width) 70px ' + TRACKING_ITEMS.filter(item => !isTucked(item))
+      .map(item => !foldedItems.has(item) ? 'var(--tracking-col)' : foldMates(item).length > 1 ? 'var(--fold-col-group)' : 'var(--fold-col)').join(' ')
     : '';
   wrapper.querySelectorAll('.releasability-grid-header, .releasability-grid-body').forEach(g => { g.style.gridTemplateColumns = columns; });
   wrapper.querySelectorAll('.tracking-item-header[data-tracking-item], .status-cell[data-tracking-item]').forEach(el => {
     el.classList.toggle('col-folded', foldedItems.has(el.dataset.trackingItem));
+    el.classList.toggle('col-tucked', isTucked(el.dataset.trackingItem));
+    if (el.classList.contains('status-cell')) paintFoldStrip(el);
   });
   wrapper.querySelectorAll('.group-header-cell.group-foldable').forEach(el => {
-    el.classList.toggle('group-folded', foldedItems.has(el.dataset.trackingItem));
+    const folded = foldedItems.has(el.dataset.trackingItem);
+    el.classList.toggle('group-folded', folded);
+    el.style.gridColumn = `span ${folded ? 1 : foldMates(el.dataset.trackingItem).length}`;
   });
 }
 /**
@@ -187,11 +211,11 @@ function createHeaderRow() {
     groupCell.className = `group-header-cell ${group.className}`;
     groupCell.textContent = group.label;
     const firstItem = TRACKING_ITEMS[group.startIndex];
-    if (FOLD_TOGETHER.some(list => list[0] === firstItem)) {
+    if (FOLD_TOGETHER.some(g => g.items[0] === firstItem)) {
       // The whole department folds from its band (2026-12-17: Classroom)
       groupCell.classList.add('group-foldable');
       groupCell.dataset.trackingItem = firstItem;
-      groupCell.title = `${group.label}: click to fold these columns to thin strips, or to open them again. The strips keep each job's colour.`;
+      groupCell.title = `${group.label}: click to fold these columns to one thin strip, or to open them again. The strip is red while any of them is red.`;
     }
     groupCell.style.gridColumn = `span ${span}`;
     cells.push(groupCell);
@@ -244,10 +268,10 @@ function createHeaderRow() {
       }
       const thinName = document.createElement('span');
       thinName.className = 'col-fold-name';
-      thinName.textContent = TRACKING_ITEM_ABBREVIATIONS[item] || label;
+      thinName.textContent = together ? FOLD_TOGETHER.find(g => g.items.includes(item)).name : (TRACKING_ITEM_ABBREVIATIONS[item] || label);
       headerCell.appendChild(thinName);
       headerCell.title += together
-        ? '\n\nClick this header to fold these columns to thin strips, or to open them again. The strips keep each job\'s colour.'
+        ? '\n\nClick this header to fold these columns to one thin strip, or to open them again. The strip is red while any of them is red.'
         : '\n\nClick this header to fold the column to a thin strip, or to open it again. The strip keeps each job\'s colour.';
     }
     if (defaultStatusOf(item) === STATUS.NOT_APPLICABLE) {

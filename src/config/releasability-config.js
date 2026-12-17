@@ -163,9 +163,10 @@ export const FOLDABLE_ITEMS = ['Classroom #1', 'Classroom #2', 'Classroom #3', '
 
 /**
  * Columns that fold and open together, from their department band or any of their headers (2026-12-17: the
- * Classroom block). Every item here must also be in FOLDABLE_ITEMS.
+ * Classroom block). Folded they are ONE strip, in the colour of the least finished of them. The items must be
+ * neighbours in TRACKING_ITEMS and also be in FOLDABLE_ITEMS.
  */
-export const FOLD_TOGETHER = [['Classroom #1', 'Classroom #2', 'Classroom #3']];
+export const FOLD_TOGETHER = [{ name: 'Classroom', items: ['Classroom #1', 'Classroom #2', 'Classroom #3'] }];
 
 /**
  * Default tracking status object for new projects
