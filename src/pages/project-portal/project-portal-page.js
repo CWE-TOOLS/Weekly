@@ -131,7 +131,7 @@ import {
     setClassroomTasksOrder
 } from '../../services/classroom-tasks-service.js?v=20261210-1';
 import { renderCastingLayout, computeLayoutRects, parseDimension, resolveBase, tableBlockRects, buildForms, packPieces, CASTING_AREAS } from './casting-layout.js?v=20261210-11';
-import { LAYOUT_FORMS_PREFIX, normLayoutForms, layoutFormsStore, baseIgnored, basePcs, pcsPerBase, layoutFormsBasesText, newBaseId } from '../../utils/layout-forms.js?v=20261208-2';
+import { LAYOUT_FORMS_PREFIX, normLayoutForms, layoutFormsStore, baseIgnored, basePcs, pcsPerBase, layoutFormsBasesText, newBaseId, newBaseNames, baseQty } from '../../utils/layout-forms.js?v=20261217-3';
 import { attachLayoutDrag } from './casting-layout-drag.js?v=20261210-11';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
@@ -7559,8 +7559,7 @@ async function clChangeForms(change, forgetIds = []) {
         catch (e) { showToast('Not changed: the casting\u2019s base settings could not be read just now. Try again.', 'error', 8000); return false; }
         if (clSelectedCastingId !== id) return false;
         change(fresh);
-        const next = normLayoutForms(fresh);
-        next.bases = next.bases.filter(b => b.members.length);
+        const next = normLayoutForms(fresh);      // a base with no pieces stays: it was made ahead, to be filled (2026-12-17)
         try { await setSettingRow(LAYOUT_FORMS_PREFIX + id, layoutFormsStore(next)); }
         catch (e) { logger.error('[project-portal] save layout base settings failed:', e); showToast('Not saved: ' + (e.message || e), 'error', 8000); return false; }
         clFormsCfg = next;
@@ -7623,8 +7622,14 @@ async function onClayBaseBarClick(e) {
     if (del) {
         const b = clFormsCfg.bases.find(x => x.id === del.dataset.clayOwnDel);
         if (!b) return;
-        if (!window.confirm(`Remove "${b.name || 'Base'}"?\n\nIts ${b.members.length} piece${b.members.length === 1 ? '' : 's'} go back to forms of their own.`)) return;
+        if (b.members.length && !window.confirm(`Remove "${b.name || 'Base'}"?\n\nIts ${b.members.length} piece${b.members.length === 1 ? '' : 's'} go back to forms of their own.`)) return;
         if (await clChangeForms(cfg => { cfg.bases = cfg.bases.filter(x => x.id !== b.id); }, b.members)) showToast(`"${b.name || 'Base'}" removed.`, 'success', 4000);
+        return;
+    }
+    if (e.target.closest('[data-clay-own-clear]')) {
+        const n = clFormsCfg.bases.filter(b => !b.members.length).length;
+        if (!n || !window.confirm(`Remove the ${n} empty bases?\n\nThe bases that have pieces on them stay.`)) return;
+        if (await clChangeForms(cfg => { cfg.bases = cfg.bases.filter(x => x.members.length); })) showToast('The empty bases are removed.', 'success', 4000);
         return;
     }
     const ed = e.target.closest('[data-clay-own]');
@@ -7669,13 +7674,16 @@ function renderClayBaseNote() {
     const allIds = new Set((currentCastingComponents.get(clSelectedCastingId) || []).map(c => c.id));
     const own = clFormsCfg.bases.map(b => {
         const here = b.members.filter(id => dayIds.has(id)).length, alive = b.members.filter(id => allIds.has(id)).length;
-        const pcs = clMultiDay() && here !== alive ? `${here} of ${alive} pcs on this day` : `${alive} pc${alive === 1 ? '' : 's'}`;
-        return `<span class="pp-clay-own-chip${alive ? '' : ' pp-clay-own-empty'}"><button type="button" class="pp-clay-own-edit" data-clay-own="${escapeAttr(b.id)}" title="Change this base: its name, its size, the pieces on it"><b>${escapeHtml(b.name || 'Base')}</b> ${escapeHtml(inchesText(b.l))}\u00d7${escapeHtml(inchesText(b.w))}\u2033 \u00b7 ${pcs}</button><button type="button" class="pp-clay-own-del" data-clay-own-del="${escapeAttr(b.id)}" title="Remove this base: its pieces go back to forms of their own" aria-label="Remove ${escapeAttr(b.name || 'base')}">&times;</button></span>`;
+        const pcs = !alive ? 'empty' : clMultiDay() && here !== alive ? `${here} of ${alive} pcs on this day` : `${alive} pc${alive === 1 ? '' : 's'}`;
+        return `<span class="pp-clay-own-chip${alive ? '' : ' pp-clay-own-empty'}"><button type="button" class="pp-clay-own-edit" data-clay-own="${escapeAttr(b.id)}" title="${alive ? 'Change this base: its name, its size, the pieces on it' : 'No pieces on it yet, so it is not drawn. Click to pick its pieces'}"><b>${escapeHtml(b.name || 'Base')}</b> ${escapeHtml(inchesText(b.l))}\u00d7${escapeHtml(inchesText(b.w))}\u2033 \u00b7 ${pcs}</button><button type="button" class="pp-clay-own-del" data-clay-own-del="${escapeAttr(b.id)}" title="Remove this base: its pieces go back to forms of their own" aria-label="Remove ${escapeAttr(b.name || 'base')}">&times;</button></span>`;
     }).join('');
+    const nEmpty = clFormsCfg.bases.filter(b => !b.members.length).length;
     const ownLine = `<div class="pp-clay-base-line">
             <span class="pp-clay-base-lead pp-clay-own-lead" title="A board that holds several pieces, of one type or of different types (full sheets of whatever fits). It is drawn as ONE form at the board's size, with the pieces drawn on it. Only on this casting.">Bases added here</span>
             ${own || '<span class="pp-clay-base-hint">none</span>'}
-            <button type="button" class="pp-clay-own-add" data-clay-own-add title="Add a board (a base) and tick the pieces that go on it: several of one type, or different types. Drawn as one form at the board's size.">+ Add a base</button>
+            <button type="button" class="pp-clay-own-add" data-clay-own-add title="Add a board (a base), or several of the same size, and tick the pieces that go on it: several of one type, or different types. Drawn as one form at the board's size.">+ Add a base</button>
+            ${nEmpty ? `<span class="pp-clay-base-hint">${nEmpty} empty: not drawn until ${nEmpty === 1 ? 'it has' : 'they have'} pieces, click one to fill it</span>` : ''}
+            ${nEmpty > 1 ? '<button type="button" class="pp-clay-base-all" data-clay-own-clear title="Remove every base that has no pieces on it">Remove the empty ones</button>' : ''}
         </div>`;
     const pcsBad = clFormProblems.filter(p => p.kind === 'pcs').map(p => `${p.type}: ${p.n} pieces do not fit on one base ${inchesText(Math.max(p.w, p.l))}\u00d7${inchesText(Math.min(p.w, p.l))}\u2033`);
     const warn = (bad.length ? `<span class="pp-clay-base-bad" title="A base cannot be smaller than the concrete it holds: the wrong part was measured, or a size was mistyped. Correct Base L / Base W on the type master list (Casting Inventory tab). Until then these forms are drawn at inventory size + mold offset.">BASE SIZE NOT USED — ${bad.map(escapeHtml).join(' \u00b7 ')}. Drawn at inventory size + mold offset; correct it on the type master list.</span>` : '')
@@ -7691,7 +7699,14 @@ function renderClayBaseNote() {
     el.innerHTML = masterLine + ownLine + (warn || overWarn ? `<div class="pp-clay-base-line">${warn}${overWarn}</div>` : '');
 }
 // ---- "Add a base": a board and the pieces on it (2026-12-08) ----
-let clAbEl = null, clAbBaseId = null, clAbPieces = [];
+let clAbEl = null, clAbBaseId = null, clAbPieces = [], clAbThenNext = false;
+/** How many bases the window makes: the Qty box on a new base, 1 when a base is being changed; 0 = not a number. */
+const clAbQty = () => (clAbBaseId ? 1 : baseQty(document.getElementById('pp-clay-ab-qty').value));
+/** The next base to fill after this one: the empty ones in the order of the bar, round to the start. */
+function clNextEmptyBase(afterId) {
+    const list = clFormsCfg.bases, at = list.findIndex(b => b.id === afterId);
+    return [...list.slice(at + 1), ...list.slice(0, Math.max(at, 0))].find(b => !b.members.length) || null;
+}
 const clAbSize = () => ({ l: parseDimension(document.getElementById('pp-clay-ab-l').value), w: parseDimension(document.getElementById('pp-clay-ab-w').value) });
 const clAbTicked = () => [...clAbEl.querySelectorAll('[data-ab-piece]:checked')].map(x => x.dataset.abPiece);
 /** The type boxes follow their pieces; the line under the tools says whether the ticked pieces fit the size typed. */
@@ -7708,12 +7723,21 @@ function clAbRefresh() {
     const n = `${picked.length} piece${picked.length === 1 ? '' : 's'} ticked`;
     let cls = '', text = '';
     if (!(l > 0 && w > 0)) text = `${n}. Enter the base size to check the fit.`;
-    else if (!picked.length) text = 'Tick the pieces that go on this base.';
+    else if (!picked.length) text = clAbQty() > 1 ? 'Tick the pieces that go on the first base, or save them all empty and fill them after.' : 'Tick the pieces that go on this base. Saved with none, it stays empty until you fill it.';
     else if (packPieces(picked, w, l).fits) { cls = 'ok'; text = `${n}: they fit on ${inchesText(l)} \u00d7 ${inchesText(w)}\u2033.`; }
     else { cls = 'warn'; text = `${n}: the automatic check cannot fit them all on ${inchesText(l)} \u00d7 ${inchesText(w)}\u2033. You can still save; the base is then marked on the drawing.`; }
     const state = document.getElementById('pp-clay-ab-state');
     state.className = 'pp-clay-ab-state' + (cls ? ' pp-clay-ab-' + cls : '');
     state.textContent = text;
+    const qty = clAbQty(), many = document.getElementById('pp-clay-ab-many');
+    many.hidden = !(qty > 1);
+    if (qty > 1) {
+        const names = newBaseNames(document.getElementById('pp-clay-ab-name').value, qty, clFormsCfg.bases.map(b => b.name));
+        many.textContent = `Makes ${qty} bases of this size: ${names.length > 4 ? `${names.slice(0, 3).join(', ')} \u2026 ${names[names.length - 1]}` : names.join(', ')}. The pieces ticked below go on the first one; the others start empty.`;
+    }
+    const others = clFormsCfg.bases.filter(b => b.id !== clAbBaseId && !b.members.length).length;
+    document.getElementById('pp-clay-ab-next').hidden = !(qty > 1 || others);
+    document.getElementById('pp-clay-ab-save').textContent = qty > 1 ? `Save ${qty} bases` : 'Save base';
 }
 /** Tick, largest first, every free piece that still fits beside the ones already ticked. */
 function clAbTickWhatFits() {
@@ -7741,13 +7765,15 @@ function openAddBaseModal(baseId) {
         clAbEl.hidden = true;
         clAbEl.innerHTML = `<div class="pp-modal pp-clay-ab" role="dialog" aria-modal="true" aria-labelledby="pp-clay-ab-title">
             <div class="pp-modal-header"><h2 id="pp-clay-ab-title">Add a base</h2><button type="button" class="pp-modal-close" data-ab="cancel" aria-label="Close">&times;</button></div>
-            <form class="pp-modal-body" id="pp-clay-ab-form">
+            <form class="pp-modal-body" id="pp-clay-ab-form" novalidate>
                 <p class="pp-muted" id="pp-clay-ab-info"></p>
                 <div class="pp-clay-base-row">
                     <label class="pp-field"><span class="pp-field-label">Name</span><input type="text" id="pp-clay-ab-name" maxlength="40" autocomplete="off"></label>
                     <label class="pp-field"><span class="pp-field-label">Base length (in)</span><input type="text" id="pp-clay-ab-l" autocomplete="off" placeholder="e.g. 144"></label>
                     <label class="pp-field"><span class="pp-field-label">Base width (in)</span><input type="text" id="pp-clay-ab-w" autocomplete="off" placeholder="e.g. 60"></label>
+                    <label class="pp-field pp-clay-ab-qtybox" id="pp-clay-ab-qtybox" title="How many bases of this size to make. They get the same name with a number added: name, name 2, name 3 ..."><span class="pp-field-label">Qty</span><input type="number" id="pp-clay-ab-qty" min="1" max="99" step="1" value="1" autocomplete="off"></label>
                 </div>
+                <div class="pp-clay-ab-many" id="pp-clay-ab-many" hidden></div>
                 <div class="pp-clay-ab-quick" id="pp-clay-ab-quick"></div>
                 <div class="pp-clay-ab-tools"><b>Pieces on this base</b><button type="button" class="pp-clay-ab-btn" data-ab="fit" title="Ticks, largest first, every free piece that still fits on the base beside the ones already ticked">Tick what fits</button><button type="button" class="pp-clay-ab-btn" data-ab="none">Untick all</button></div>
                 <div class="pp-clay-ab-state" id="pp-clay-ab-state"></div>
@@ -7756,7 +7782,8 @@ function openAddBaseModal(baseId) {
                 <div class="pp-modal-actions">
                     <button type="button" class="pp-secondary-btn" data-ab="remove" id="pp-clay-ab-remove">Remove this base</button>
                     <button type="button" class="pp-secondary-btn" data-ab="cancel">Cancel</button>
-                    <button type="submit" class="pp-primary-btn">Save base</button>
+                    <button type="button" class="pp-secondary-btn" data-ab="next" id="pp-clay-ab-next" title="Saves this base and opens the next empty one">Save and fill next</button>
+                    <button type="submit" class="pp-primary-btn" id="pp-clay-ab-save">Save base</button>
                 </div>
             </form></div>`;
         document.body.appendChild(clAbEl);
@@ -7770,11 +7797,12 @@ function openAddBaseModal(baseId) {
                 clAbRefresh();
                 return;
             }
+            if (e.target.closest('[data-ab="next"]')) { clAbThenNext = true; clAbEl.querySelector('#pp-clay-ab-form').requestSubmit(); return; }
             if (e.target.closest('[data-ab="fit"]')) { clAbTickWhatFits(); return; }
             if (e.target.closest('[data-ab="none"]')) { clAbEl.querySelectorAll('[data-ab-piece]:not(:disabled)').forEach(b => { b.checked = false; }); clAbRefresh(); return; }
             if (e.target.closest('[data-ab="remove"]')) {
                 const b = clFormsCfg.bases.find(x => x.id === clAbBaseId);
-                if (!b || !window.confirm(`Remove "${b.name || 'Base'}"?\n\nIts ${b.members.length} piece${b.members.length === 1 ? '' : 's'} go back to forms of their own.`)) return;
+                if (!b || b.members.length && !window.confirm(`Remove "${b.name || 'Base'}"?\n\nIts ${b.members.length} piece${b.members.length === 1 ? '' : 's'} go back to forms of their own.`)) return;
                 clAbEl.hidden = true;
                 if (await clChangeForms(cfg => { cfg.bases = cfg.bases.filter(x => x.id !== b.id); }, b.members)) showToast(`"${b.name || 'Base'}" removed.`, 'success', 4000);
             }
@@ -7784,19 +7812,22 @@ function openAddBaseModal(baseId) {
             if (t) t.closest('.pp-clay-ab-type').querySelectorAll('[data-ab-piece]:not(:disabled)').forEach(b => { b.checked = t.checked; });
             if (t || e.target.closest('[data-ab-piece]')) clAbRefresh();
         });
-        clAbEl.addEventListener('input', (e) => { if (e.target.id === 'pp-clay-ab-l' || e.target.id === 'pp-clay-ab-w') clAbRefresh(); });
+        clAbEl.addEventListener('input', (e) => { if (['pp-clay-ab-l', 'pp-clay-ab-w', 'pp-clay-ab-qty', 'pp-clay-ab-name'].includes(e.target.id)) clAbRefresh(); });
         clAbEl.querySelector('#pp-clay-ab-form').addEventListener('submit', async (e) => {
             e.preventDefault();
+            const thenNext = clAbThenNext; clAbThenNext = false;
             const err = document.getElementById('pp-clay-ab-err');
             const { l, w } = clAbSize();
             if (!(l > 0 && w > 0)) { err.textContent = 'Enter the base length and width in inches (fractions like 25-1/4 are fine).'; err.hidden = false; return; }
             const ticked = clAbTicked();
-            if (!ticked.length) { err.textContent = 'Tick at least one piece that goes on this base.'; err.hidden = false; return; }
+            const qty = clAbQty();
+            if (!qty) { err.textContent = 'Enter how many bases to make: a whole number from 1 to 99.'; err.hidden = false; return; }
             err.hidden = true;
             const id = clAbBaseId || newBaseId();
             const was = clFormsCfg.bases.find(b => b.id === id) || null;
             const listed = new Set(clAbPieces.map(p => p.id));          // the pieces this window shows: one cast day's
-            const name = (document.getElementById('pp-clay-ab-name').value || '').trim() || 'Base';
+            const typed = (document.getElementById('pp-clay-ab-name').value || '').trim() || 'Base';
+            let name = typed;
             const size = { w: Math.round(w * 16) / 16, l: Math.round(l * 16) / 16 };
             const members = [...(was ? was.members.filter(m => !listed.has(m)) : []), ...ticked];   // its pieces of the other days stay
             const same = !!was && was.w === size.w && was.l === size.l && was.members.length === members.length && was.members.every(m => members.includes(m));
@@ -7804,11 +7835,20 @@ function openAddBaseModal(baseId) {
             const ok = await clChangeForms(cfg => {
                 for (const b of cfg.bases) if (b.id !== id) b.members = b.members.filter(m => !ticked.includes(m));   // a piece sits on one base
                 const cur = cfg.bases.find(b => b.id === id);
-                if (cur) Object.assign(cur, { name, ...size, members }); else cfg.bases.push({ id, name, ...size, members });
+                if (cur) { Object.assign(cur, { name, ...size, members }); return; }
+                // a new base, or several of one size: numbered after the names already on the casting; the first gets the pieces
+                const names = was ? [typed] : newBaseNames(typed, qty, cfg.bases.map(b => b.name));
+                name = names[0];
+                names.forEach((nm, i) => cfg.bases.push({ id: i ? newBaseId() : id, name: nm, ...size, members: i ? [] : members }));
             }, same ? [] : [...new Set([...(was ? was.members : []), ...ticked])]);
             if (ok) {
-                markWorking(clSelectedCastingId, 'Casting Layout', 'Forms laid out');
-                showToast(`"${name}" ${was ? 'changed' : 'added'}: ${ticked.length} piece${ticked.length === 1 ? '' : 's'} on one ${inchesText(size.l)} \u00d7 ${inchesText(size.w)}\u2033 base.${same ? '' : ' Check where it landed: on a hand-made layout it waits in the overflow strip.'}`, 'success', 7000);
+                if (members.length) markWorking(clSelectedCastingId, 'Casting Layout', 'Forms laid out');      // empty bases lay out nothing
+                const made = qty > 1 ? `${qty} bases added, "${name}" and ${qty - 1} more. ` : '';
+                showToast(ticked.length
+                    ? `${made}"${name}" ${was ? 'changed' : 'added'}: ${ticked.length} piece${ticked.length === 1 ? '' : 's'} on one ${inchesText(size.l)} \u00d7 ${inchesText(size.w)}\u2033 base.${same ? '' : ' Check where it landed: on a hand-made layout it waits in the overflow strip.'}`
+                    : `${made || `"${name}" ${was ? 'changed' : 'added'}. `}No pieces on ${qty > 1 ? 'them' : 'it'} yet: click a base in the bar to fill it.`, 'success', 7000);
+                const next = thenNext ? clNextEmptyBase(id) : null;
+                if (next) openAddBaseModal(next.id);
             }
         });
     }
@@ -7819,6 +7859,9 @@ function openAddBaseModal(baseId) {
     const used = new Set(clFormsCfg.bases.map(b => (b.name || '').toLowerCase()));
     let n = clFormsCfg.bases.length + 1;
     while (used.has(`base ${n}`)) n++;
+    clAbThenNext = false;
+    document.getElementById('pp-clay-ab-qty').value = '1';
+    document.getElementById('pp-clay-ab-qtybox').hidden = !!editing;
     document.getElementById('pp-clay-ab-name').value = editing ? (editing.name || 'Base') : `Base ${n}`;
     document.getElementById('pp-clay-ab-l').value = editing ? inchesText(editing.l) : '';
     document.getElementById('pp-clay-ab-w').value = editing ? inchesText(editing.w) : '';
