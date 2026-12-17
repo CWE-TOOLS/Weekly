@@ -106,6 +106,18 @@ export async function loadAllMilestones() {
     return data || [];
 }
 
+/**
+ * Board cells of one column that were clicked green by hand on the Releasability Board before the portal had a record
+ * for them: the upper-case cast names of a project (2026-12-17). Throws when they cannot be read.
+ */
+export async function loadHandSetGreens(projectNumber, item) {
+    const client = await getClient();
+    if (!client) throw new Error('no database connection');
+    const { data, error } = await client.from('releasability_tracking').select('casting_number, tracking_status').eq('project_number', String(projectNumber));
+    if (error) throw error;
+    return new Set((data || []).filter(r => r.tracking_status && r.tracking_status[item] === 'complete').map(r => String(r.casting_number || '').trim().toUpperCase()));
+}
+
 /** Prefix used in the note of a "Casting Layout" row that was marked green by a special condition. */
 export const LAYOUT_CONDITION_PREFIX = 'Special condition: ';
 const LAYOUT_SIDE_RE = /\s*\(Side (A \+ B|AB|A|B)\)\s*$/;

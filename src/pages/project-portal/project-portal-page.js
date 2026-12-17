@@ -40,7 +40,7 @@ import {
     upsertOne as upsertTaskDescription,
     isStagingTaskHoursMigrationPending,
     deleteOne as deleteTaskDescription
-} from '../../services/task-descriptions-service.js';
+} from '../../services/task-descriptions-service.js?v=20261217-7';
 import {
     loadAllComponentsForProject,
     createComponentsBulk,
@@ -136,13 +136,13 @@ import { attachLayoutDrag } from './casting-layout-drag.js?v=20261210-11';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261210-11';
-import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261119-1';
+import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261217-7';
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
 import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
 import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows, invTypeColourFingerprintRows, printRebase, invMarkMatches, marksUpgraded } from '../../services/inventory-marks.js?v=20261210-10';
 import { recordShopNeed, WB_NEED_PREFIX } from '../../utils/week-batch-track.js?v=20261210-1';
-import { loadMilestonesForProject, saveMilestone, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js';
+import { loadMilestonesForProject, saveMilestone, loadHandSetGreens, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js?v=20261217-7';
 import { loadJigListsForProject as loadJigListsForScrim, scrimForInventory, scrimForCastings } from '../../services/jig-list-service.js?v=20261124-2';
 import { loadReadyFlags, setReadyFlag, loadSettingRows, setSettingRow, loadScheduleForCastings, OPT_SCHEDULER_PREFIX } from '../../services/schedule-service.js?v=20261120-1';
 import { tasksForDepartment, teamOfDepartment, taskForPhase, taskLabel, STAGING_NAME_OF_TEAM, REVENUE_PER_HOUR } from '../../config/scheduler-config.js?v=20261208-9';
@@ -349,7 +349,7 @@ function invReviewListHtml() {
 // ---- Floating "changes to review" box on the Castings tab: there as soon as a field is marked, stays
 // put while scrolling, so the marks can be accepted or rejected without leaving the tab.
 // ---- Room for a floating box (2026-11-06): while any right-side box shows, the page content moves left to clear it ----
-const FLOAT_BOX_IDS = ['pp-clay-float', 'pp-inv-float', 'pp-bt-stale-float', 'pp-bt-casts-float', 'pp-bt-slump-float', 'pp-btr-float'];
+const FLOAT_BOX_IDS = ['pp-clay-float', 'pp-inv-float', 'pp-bt-stale-float', 'pp-bt-casts-float', 'pp-bt-slump-float', 'pp-btr-float', 'pp-opt-reprint-float'];
 let floatShiftTimer = 0;
 function syncFloatShift() {
     const open = FLOAT_BOX_IDS.some(id => { const el = document.getElementById(id); return !!el && !el.hidden; });
@@ -1307,6 +1307,7 @@ async function loadAndRenderCastings() {
     }
     await loadMilestones();
     renderCastings();
+    optLightSoon(null, 1500);   // hours entered or changed since the lights were last looked at
     // Values the Cubic Calculator add-in (Fusion) put on the master list since the last look: the unlocked castings
     // that were blank or still held the old value take them now (2026-12-07). After the milestones: a changed volume
     // turns printed batch tickets orange by the usual rule.
@@ -3612,6 +3613,8 @@ async function activateOptimizerTab() {
     try { optReady = await loadReadyFlags(currentCastings.map(c => c.id)); } catch (e) { optReady = new Map(); }
     await loadOptValue();
     await loadStagingDescriptions();   // the Optimizer Hours tab mirrors Staging (teams × days with task names)
+    optSeenSnap();
+    optLightSoon(null, 300);
     renderOptimizer();
 }
 
@@ -3638,6 +3641,7 @@ const optHoursSaveTimers = new Map();
 function scheduleOptHoursSave(castNum, dept, day, value) {
     const key = `${castNum}|${dept}|${day}`;
     const hours = value === '' || value == null ? null : Math.max(0, Number(value) || 0);
+    optLastEditAt = Date.now();
     const cur = currentStagingDescriptions.get(key) || { description: '', castingSide: null };
     currentStagingDescriptions.set(key, { ...cur, hours });
     renderOptTotals();
@@ -3645,7 +3649,7 @@ function scheduleOptHoursSave(castNum, dept, day, value) {
     if (prev) clearTimeout(prev);
     optHoursSaveTimers.set(key, setTimeout(async () => {
         optHoursSaveTimers.delete(key);
-        try { await upsertTaskDescription({ projectNumber: currentProjectNumber, castingNumber: castNum, department: dept, dayNumber: String(day), hours }); }
+        try { await upsertTaskDescription({ projectNumber: currentProjectNumber, castingNumber: castNum, department: dept, dayNumber: String(day), hours }); optLightSoon(optCastIds(castNum)); }
         catch (err) { logger.error('[project-portal] save optimizer hours failed:', err); showToast('Save hours failed: ' + (err.message || err), 'error'); }
     }, 500));
 }
@@ -3707,6 +3711,7 @@ async function optPullLegacyHours(casting) {
         }
     }
     stgSortScaffold(castNum, scaffold);
+    if (filled) optLightSoon(casting.id);
     return { filled, skipped: skippedTeams.length ? `${skippedTeams.join(', ')} already had hours` : '' };
 }
 async function handlePullLegacyHours(castingId) {
@@ -4160,6 +4165,7 @@ async function handleSaveStagingTask(castNum, dept, day, taskName) {
     currentStagingDescriptions.set(key, { ...cur, taskName: taskName || '' });
     try {
         await upsertTaskDescription({ projectNumber: currentProjectNumber, castingNumber: castNum, department: dept, dayNumber: String(day), taskName: taskName || null });
+        optLightSoon();       // the task word is on the Optimizer Hours sheet
         const sel = document.querySelector(`#pp-stg-columns select[data-action="grid-task"][data-casting-number="${CSS.escape(castNum)}"][data-department="${CSS.escape(dept)}"][data-day="${day}"]`);
         if (sel) sel.classList.toggle('pp-stg-task-missing', !taskName);
     } catch (err) {
@@ -4426,6 +4432,7 @@ async function handlePasteStaging(targetCastNum) {
         currentStagingScaffold.set(targetCastNum, copiedStaging.scaffold.map(s => ({ department: s.department, days: s.days })));
         await saveStgOrder(targetCastNum, copiedStaging.customOrder ? copiedStaging.scaffold.map(s => s.department) : null);
 
+        optLightSoon();
         renderStaging();
         showToast(`Pasted staging from Cast ${copiedStaging.fromCastNum} into Cast ${targetCastNum}.`);
     } catch (err) {
@@ -4505,6 +4512,7 @@ async function handleRemoveStagingDay(castNum, dept, day) {
         if (entry) {
             await deleteTaskDescription({ projectNumber: currentProjectNumber, castingNumber: castNum, department: dept, dayNumber: String(day) });
             currentStagingDescriptions.delete(key);
+            optLightSoon();       // its hours went with it
         }
         section.days -= 1;
         renderStgColumns();
@@ -4533,6 +4541,7 @@ async function handleRemoveStagingDept(castNum, dept) {
         }
         const idx = scaffold.indexOf(section);
         if (idx >= 0) scaffold.splice(idx, 1);
+        if (savedDays.length) optLightSoon();
         renderStgColumns();
     } catch (err) {
         logger.error('[project-portal] remove staging department failed:', err);
@@ -4937,7 +4946,6 @@ function renderOptPills() {
     `;
 }
 
-/** The Final Optimizer HRS cell on a casting column — looks and works like the board's cell (red − / green ✓). */
 // ---- "Ready for scheduling" (2026-10-21): puts the casting in the Plant Scheduler's "Not yet scheduled" list.
 let optReady = new Map();   // castingId -> { project_number, at }
 function optCastingHours(castingId) { const c = currentCastings.find(x => x.id === castingId); return c ? optHoursOf(c) : 0; }
@@ -5104,6 +5112,7 @@ async function handleOptModeSwitch(toScheduler) {
     try {
         await setSettingRow(OPT_SCHEDULER_PREFIX + currentProjectNumber, toScheduler ? { since: new Date().toISOString() } : null);
         optScheduler = toScheduler;
+        optLightSoon();       // the sheet prints the other list of hours now
         renderOptimizer();
         refreshInfoValue(currentProjectNumber);
         showToast(toScheduler ? `${currentProjectNumber} is on the Plant Scheduler way.` : `${currentProjectNumber} is back on the original task list.`);
@@ -5208,19 +5217,205 @@ async function markAllReady() {
     } catch (err) { showToast('Could not save: ' + (err.message || err), 'error'); renderOptimizer(); }
 }
 
+/** Colour and words of the light. A casting without a portal record (an older job) shows what the board has: green when
+ *  it was ticked there by hand, else by its hours. Looking writes nothing. */
+function optLightShown(castingId) {
+    const r = msRow(castingId, OPT_LIGHT), when = msWhen(r);
+    if (!r) {
+        if (optByHand(castingId)) return { st: MS.GREEN, say: 'ticked by hand on the Releasability Board' };
+        return optSheetNow(castingId).total > 0 ? { st: MS.ORANGE, say: 'hours entered, not printed yet' } : { st: MS.RED, say: 'no hours entered yet' };
+    }
+    if (r.status === MS.GREEN) return { st: MS.GREEN, say: `done${when ? ' since ' + when : ''}` };
+    if (r.status !== MS.ORANGE) return { st: MS.RED, say: 'no hours entered yet' };
+    return { st: MS.ORANGE, say: optNeedsReprint(castingId) ? `changed after the print${when ? ' of ' + when : ''}, print them again` : 'hours entered, not printed yet' };
+}
+/** Its line in the Releasability bar. */
+function optMsLine(castingId) {
+    const { st, say } = optLightShown(castingId);
+    return `<div class="pp-ms-line" title="${escapeAttr('Final Optimizer HRS: ' + say)}">${msDot(st)}<span class="pp-ms-label">${OPT_LIGHT}</span><span class="pp-ms-when">${escapeHtml(say)}</span></div>`;
+}
+/** Clicked green on the Releasability Board itself, before the portal had a record for it. */
+function optByHand(castingId) {
+    if (msRow(castingId, OPT_LIGHT) || !optHandGreens || optHandGreensFor !== currentProjectNumber) return false;
+    return optHandGreens.has(String(currentCastings.find(x => x.id === castingId)?.casting_number || '').trim().toUpperCase());
+}
+/** The Final Optimizer HRS light on a casting column: the board's colour. Nothing to click since 2026-12-17, the portal sets it. */
 function optMsCellHtml(castingId) {
     if (!msOn()) return '';
-    const green = msStatus(castingId, 'Final Optimizer HRS') === MS.GREEN;
-    const tip = green ? 'Final Optimizer HRS: done (also green on the Releasability Board) — click to undo'
-                      : 'Final Optimizer HRS: not final yet — click when the hours are final; the Releasability Board follows';
-    return `<button type="button" class="pp-opt-ms ${green ? 'pp-opt-ms-green' : 'pp-opt-ms-red'}" data-action="toggle-final-hours" data-casting-id="${escapeAttr(castingId)}" title="${escapeAttr(tip)}">
-        <span class="pp-opt-ms-box">${green ? '&#10003;' : '&minus;'}</span><span class="pp-opt-ms-label">Final hrs</span></button>`;
+    const { st, say } = optLightShown(castingId);
+    const tip = `Final Optimizer HRS: ${say}. Set by the portal, the same light as on the Releasability Board: orange once hours are entered, green when they are printed (Print Optimizer).`;
+    return `<button type="button" class="pp-opt-ms pp-opt-ms-auto pp-opt-ms-${st}" data-opt-light="${escapeAttr(castingId)}" title="${escapeAttr(tip)}">
+        <span class="pp-opt-ms-box">${st === MS.GREEN ? '&#10003;' : st === MS.ORANGE ? '/' : '&minus;'}</span><span class="pp-opt-ms-label">Final hrs</span></button>`;
 }
-async function toggleFinalHours(castingId) {
-    if (!castingId) return;
-    const green = msStatus(castingId, 'Final Optimizer HRS') === MS.GREEN;
-    await msSet(castingId, 'Final Optimizer HRS', green ? MS.RED : MS.GREEN, { note: green ? null : 'Final hours confirmed', stamp: true });
-    document.querySelectorAll(`.pp-opt-ms[data-casting-id="${CSS.escape(castingId)}"]`).forEach(el => { el.outerHTML = optMsCellHtml(castingId); });
+
+// ---- The Optimizer Hours light by itself (2026-12-17) ----
+// user: "optimizer hours get printed ... let's make that automatic ... no entries in the optimizer hrs, then red, as
+// soon as entries are made, it goes orange, and green when printed. if changes are made after a print turns back to
+// orange with a pop up on the site (floating box) notifying the PM that optimizer hrs need to be reprinted".
+// The print remembers what the sheet said ([inv:oh=...] on its own row). What counts: the hours and tasks, and the
+// notes typed on the original task list. Not: the Staging notes (they have their own light), the order of the tasks,
+// a task with 0 hours and no note. A light that was ticked by hand before this has no such record: the hours as this
+// browser first loaded them stand for the printed ones.
+// The check reads the hours and the lights FRESH from the database, so a screen that has been open for a while never
+// judges with old numbers; anything that cannot be read leaves the light as it is.
+const OPT_LIGHT = 'Final Optimizer HRS';
+const OPT_ENTERED_NOTE = 'Hours entered — print the Optimizer Hours';
+const OPT_CHANGED_NOTE = 'Optimizer Hours changed after they were printed — print them again';
+const OPT_EMPTIED_NOTE = 'No hours entered (they were taken out after a print)';
+const optSigSeen = new Map();      // castingId -> what its sheet said when this browser first loaded it
+let optSigSeenFor = null, optHandGreens = null, optHandGreensFor = null;
+let optLastEditAt = 0;
+function optNeedsReprint(castingId) { const r = msRow(castingId, OPT_LIGHT); return !!r && r.status === MS.ORANGE && msNote(r) === OPT_CHANGED_NOTE; }
+/** What a casting's Optimizer Hours sheet says: { total, sig }. Same choice as the print (buildOptPrintPage): the
+ *  staged days when the job is on the Plant Scheduler way and any of them has hours, else the task list. */
+function optSheetState(casting, scheduler, phases, staged) {
+    const txt = (v) => String(v == null ? '' : v).trim();
+    let rows = [];
+    if (scheduler) {
+        const head = txt(casting.casting_number) + '|';
+        for (const [k, e] of staged) if (k.startsWith(head)) rows.push({ key: k.slice(head.length) + '|' + txt(e?.taskName), text: txt(e?.taskName), hours: Number(e?.hours) || 0 });
+        rows = rows.some(r => r.hours > 0) ? rows.filter(r => r.hours > 0 || r.text) : [];
+    }
+    if (!rows.length) rows = (phases || []).map(p => ({ key: 'task|' + txt(p.phase_name) + '|' + txt(p.description), text: txt(p.description), hours: Number(p.hours) || 0 })).filter(r => r.hours > 0 || r.text);
+    const total = rows.reduce((n, r) => n + r.hours, 0);
+    return { total, sig: invHash(rows.map(r => r.key + '|' + r.hours).sort().join('\n')) + '-' + rows.length };
+}
+/** The same from what this screen holds: what a print made right now shows. */
+function optSheetNow(castingId) {
+    const c = currentCastings.find(x => x.id === castingId);
+    return c ? optSheetState(c, optScheduler, getPhasesFor(castingId), currentStagingDescriptions) : { total: 0, sig: '' };
+}
+function optSeen() {
+    if (optSigSeenFor !== currentProjectNumber) { optSigSeen.clear(); optSigSeenFor = currentProjectNumber; }
+    return optSigSeen;
+}
+/** Remember the hours as first loaded, before anybody can type in them. */
+function optSeenSnap() { for (const c of currentCastings) if (!optSeen().has(c.id)) optSeen().set(c.id, optSheetNow(c.id).sig); }
+function optPrintMark(r) {
+    const m = String(r?.note || '').match(INV_MARK_RE);
+    const part = m ? m[1].split(';').find(x => x.startsWith('oh=')) : null;
+    return part ? part.slice(3) : '';
+}
+/** Hours and tasks of every casting of the job as stored now: castingId -> { total, sig }. Throws when unreadable. */
+async function optSheetsStored(pn, castings) {
+    const ids = castings.map(c => c.id), parts = [];
+    for (let i = 0; i < ids.length; i += 40) parts.push(ids.slice(i, i + 40));
+    const [flag, ...lists] = await Promise.all([loadSettingRows([OPT_SCHEDULER_PREFIX + pn], { strict: true }), ...parts.map(p => loadAllCastingPhasesForProject(p))]);
+    const scheduler = !!flag.get(OPT_SCHEDULER_PREFIX + pn);
+    const staged = scheduler ? await fetchTaskDescriptionsForProject(pn, { strict: true }) : new Map();
+    const phases = new Map(); for (const l of lists) for (const [id, v] of l) phases.set(id, v);
+    return new Map(castings.map(c => [c.id, optSheetState(c, scheduler, phases.get(c.id), staged)]));
+}
+/** What the light of one casting should be, or null when it is right as it is. */
+function optLightWanted(castingId, r, st, edited) {
+    if (r && r.status === MS.NA) return null;
+    const byHand = !r && optByHand(castingId);
+    if (!r && !edited && (byHand || !msProjectTouched())) return null;       // looking at an old job is not touching it
+    const green = r ? r.status === MS.GREEN : byHand;
+    const printed = optPrintMark(r) || (green ? optSeen().get(castingId) || '' : '');
+    const want = (status, note) => (r?.status || MS.RED) === status && msNote(r) === note ? null
+        : { status, note: printed ? withInvMark(note, 'oh=' + printed) : (note || null) };
+    if (printed && printed === st.sig) return green ? null : want(MS.GREEN, '');   // as printed (again): the print stamp stays
+    if (green && !printed) return null;                                      // nothing to compare with
+    if (!(st.total > 0)) return r ? want(MS.RED, printed ? OPT_EMPTIED_NOTE : '') : null;
+    return want(MS.ORANGE, printed ? OPT_CHANGED_NOTE : OPT_ENTERED_NOTE);
+}
+const optLightEdited = new Set();   // castings whose hours were changed on this screen since the last check
+let optLightTimer = null, optLightBusy = false;
+/** Check the lights of the job in a moment; ids = castings just changed here (a list, one id, or nothing). */
+function optLightSoon(ids = null, delay = 500) {
+    for (const id of [].concat(ids || [])) if (id) optLightEdited.add(id);
+    clearTimeout(optLightTimer);
+    optLightTimer = setTimeout(optLightCheck, delay);
+}
+function optCastIds(castNum) { const n = String(castNum || '').trim(); return currentCastings.filter(c => String(c.casting_number || '').trim() === n).map(c => c.id); }
+async function optLightCheck() {
+    optLightTimer = null;
+    if (optLightBusy) { optLightSoon(); return; }
+    const pn = currentProjectNumber, castings = currentCastings.slice();
+    if (!pn || !msOn() || !castings.length) return;
+    const edited = new Set(optLightEdited);
+    optLightBusy = true;
+    try {
+        const state = await optSheetsStored(pn, castings);
+        if (currentProjectNumber !== pn) return;
+        for (const [id, st] of state) if (!optSeen().has(id)) optSeen().set(id, st.sig);
+        if (optHandGreensFor !== pn && castings.some(c => !msRow(c.id, OPT_LIGHT) && state.get(c.id).total > 0)) {
+            const greens = await loadHandSetGreens(pn, OPT_LIGHT);
+            if (currentProjectNumber !== pn) return;
+            optHandGreens = greens; optHandGreensFor = pn;
+            updateMsFloat(); refreshInlineMs();
+        }
+        if (castings.some(c => optLightWanted(c.id, msRow(c.id, OPT_LIGHT), state.get(c.id), edited.has(c.id)))) {
+            // Judge against the lights as stored now: another screen may have printed a moment ago.
+            const rows = await loadMilestonesForProject(pn);
+            if (currentProjectNumber !== pn) return;
+            for (const c of castings) {
+                const r = rows.get(c.id)?.get(OPT_LIGHT);
+                if (!r) continue;
+                if (!msByCasting.has(c.id)) msByCasting.set(c.id, new Map());
+                msByCasting.get(c.id).set(OPT_LIGHT, r);
+            }
+            for (const c of castings) {
+                const w = optLightWanted(c.id, msRow(c.id, OPT_LIGHT), state.get(c.id), edited.has(c.id));
+                if (!w) continue;
+                await msSet(c.id, OPT_LIGHT, w.status, { note: w.note });
+                if (currentProjectNumber !== pn) return;
+            }
+            updateMsFloat(); refreshInlineMs();
+        }
+        for (const id of edited) optLightEdited.delete(id);
+    } catch (err) {
+        logger.warn('[milestones] Optimizer Hours light not checked (left as it is):', err);
+    } finally { optLightBusy = false; }
+}
+
+// ---- "Optimizer Hours changed, print them again": the floating box, on every tab of the job ----
+let optReprintEl = null, optReprintTimer = null;
+const optReprintLater = new Map();   // castingId -> the change "Later" was pressed for (until the job is opened again)
+let optReprintLaterFor = null;
+function optReprintKey(castingId) { const r = msRow(castingId, OPT_LIGHT); return `${r?.updated_at || ''}|${optPrintMark(r)}`; }
+function scheduleOptReprintFloat() { clearTimeout(optReprintTimer); optReprintTimer = setTimeout(updateOptReprintFloat, 30); }
+function updateOptReprintFloat() {
+    if (formViewHidden() || optReprintLaterFor !== currentProjectNumber) { optReprintLater.clear(); optReprintLaterFor = formViewHidden() ? null : currentProjectNumber; }
+    const list = (msOn() && currentProjectNumber && !formViewHidden()) ? currentCastings.filter(c => optNeedsReprint(c.id)) : [];
+    const show = list.some(c => optReprintLater.get(c.id) !== optReprintKey(c.id));
+    if (!show) { if (optReprintEl) optReprintEl.hidden = true; syncFloatShift(); return; }
+    if (!optReprintEl) {
+        optReprintEl = document.createElement('div');
+        optReprintEl.id = 'pp-opt-reprint-float';
+        optReprintEl.className = 'pp-opt-reprint-float';
+        optReprintEl.setAttribute('role', 'status');
+        document.body.appendChild(optReprintEl);
+        optReprintEl.addEventListener('click', (e) => {
+            const act = e.target.closest('[data-opt-reprint]')?.dataset.optReprint;
+            const due = currentCastings.filter(c => optNeedsReprint(c.id));
+            if (act === 'later') { for (const c of due) optReprintLater.set(c.id, optReprintKey(c.id)); updateOptReprintFloat(); }
+            else if (act === 'print') openOptReprint(due.map(c => c.id));
+        });
+    }
+    const name = (c) => { const ph = currentPhasesEnabled ? currentPhases.find(p => p.id === c.phase_id)?.phase_name : ''; return `Cast ${escapeHtml(c.casting_number || '?')}${ph ? ` <span>(${escapeHtml(ph)})</span>` : ''}`; };
+    const html = `<div class="pp-opt-reprint-title">&#9888; REPRINT OPTIMIZER HOURS</div>
+        <div class="pp-opt-reprint-text">The hours changed after they were printed. The printed sheet is out of date for:</div>
+        <ul class="pp-opt-reprint-list">${list.map(c => `<li>${name(c)}</li>`).join('')}</ul>
+        <div class="pp-opt-reprint-actions"><button type="button" class="pp-opt-reprint-print" data-opt-reprint="print">Print again</button>
+            <button type="button" class="pp-opt-reprint-later" data-opt-reprint="later" title="Hide this box for now. It comes back when the job is opened again.">Later</button></div>`;
+    if (optReprintEl.dataset.html !== html) { optReprintEl.innerHTML = html; optReprintEl.dataset.html = html; }
+    optReprintEl.hidden = false;
+    // under whatever already floats in the right column, never past the bottom of the window
+    let top = msTopOffset() + 12;
+    for (const id of FLOAT_BOX_IDS) { const el = document.getElementById(id); if (el && el !== optReprintEl && !el.hidden) top = Math.max(top, el.getBoundingClientRect().bottom + 8); }
+    optReprintEl.style.top = Math.round(Math.max(headerBottom() + 8, Math.min(top, window.innerHeight - optReprintEl.offsetHeight - 16))) + 'px';
+    syncFloatShift();
+}
+/** "Print again": the Optimizer Hours tab with the print box open on exactly the castings that are out of date. */
+async function openOptReprint(ids) {
+    if (currentTab !== 'optimizer') {
+        setActiveTab('optimizer');
+        if (currentTab !== 'optimizer') return;      // unaccepted inventory changes: that question comes first
+        await activateOptimizerTab();
+    }
+    openOptPrintModal(ids);
 }
 
 function renderOptColumns() {
@@ -5493,6 +5688,7 @@ async function handleRenamePhase(castingId, phaseId, newName) {
     try {
         const updated = await renameCastingPhase(phaseId, trimmed);
         if (updated) Object.assign(phase, updated);
+        optLightSoon(castingId);
         renderOptimizer();
     } catch (err) {
         logger.error('[project-portal] renameCastingPhase failed:', err);
@@ -5506,6 +5702,7 @@ async function handleDeletePhase(castingId, phaseId) {
         await deleteCastingPhase(phaseId);
         const phases = getPhasesFor(castingId).filter(p => p.id !== phaseId);
         setPhasesFor(castingId, phases);
+        optLightSoon(castingId);
         renderOptimizer();
         showToast('Task deleted.');
     } catch (err) {
@@ -5518,6 +5715,7 @@ function scheduleOptimizerHoursSave(castingId, phaseId, hoursStr) {
     if (!phaseId) return;
     const prev = optimizerPhaseSaveTimers.get(phaseId);
     if (prev) clearTimeout(prev);
+    optLastEditAt = Date.now();
     const t = setTimeout(() => handleSetHours(castingId, phaseId, hoursStr), 500);
     optimizerPhaseSaveTimers.set(phaseId, t);
 }
@@ -5529,6 +5727,7 @@ async function handleSetHours(castingId, phaseId, hoursStr) {
         const updated = await setCastingPhaseHours(phaseId, hours);
         const phase = findPhaseById(castingId, phaseId);
         if (phase) phase.hours = updated ? updated.hours : hours;
+        optLightSoon(castingId);
         renderOptTotals();
     } catch (err) {
         logger.error('[project-portal] setCastingPhaseHours failed:', err);
@@ -5540,6 +5739,7 @@ function scheduleOptimizerDescriptionSave(castingId, phaseId, descStr) {
     if (!phaseId) return;
     const prev = optimizerDescSaveTimers.get(phaseId);
     if (prev) clearTimeout(prev);
+    optLastEditAt = Date.now();
     const t = setTimeout(() => handleSetDescription(castingId, phaseId, descStr), 500);
     optimizerDescSaveTimers.set(phaseId, t);
 }
@@ -5553,6 +5753,7 @@ async function handleSetDescription(castingId, phaseId, descStr) {
     try {
         const updated = await setCastingPhaseDescription(phaseId, desc);
         if (phase) phase.description = updated ? updated.description : desc;
+        optLightSoon(castingId);
         // Toggle the "has description" flag on the card without clobbering the
         // open textarea (avoid full re-render so the user's caret stays put).
         if (wasFlagged !== isFlagged) {
@@ -5653,6 +5854,7 @@ async function handlePasteHours(targetCastingId) {
         }
         stgSortScaffold(tCast, scaffold);
         deriveStagingMilestones();
+        if (pasted) optLightSoon(targetCastingId);
         renderOptimizer();
         const why = [created ? `${created} day${created === 1 ? '' : 's'} added` : '', locked ? `${locked} skipped — those days already happened` : '', failed ? `${failed} FAILED to save` : ''].filter(Boolean).join('; ');
         showToast(pasted ? `Pasted ${pasted} day${pasted === 1 ? '' : 's'} (tasks + hours) from Cast ${copiedStaged.castNum} into Cast ${tCast}${why ? ' (' + why + ')' : ''}.` : `Nothing pasted into Cast ${tCast}${why ? ': ' + why : ''}.`, pasted && !failed ? 'success' : 'error');
@@ -5664,6 +5866,7 @@ async function handlePasteHours(targetCastingId) {
         // Re-sort by sort_order to mirror DB ordering
         inserted.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
         setPhasesFor(targetCastingId, inserted);
+        optLightSoon(targetCastingId);
         renderOptimizer();
         const target = currentCastings.find(c => c.id === targetCastingId);
         showToast(`Pasted into Cast ${target?.casting_number || ''}.`);
@@ -5927,7 +6130,7 @@ async function msSet(castingId, milestone, status, { note = null, locked = false
     try {
         const saved = await saveMilestone({ projectNumber: currentProjectNumber, castingId, milestone, status, locked, note, stampedAt: row.stamped_at });
         if (saved) { msByCasting.get(castingId).set(milestone, saved); updateMsFloat(); refreshInlineMs(); }
-        if (firstTouch) { deriveColorLogMilestones(); deriveStagingMilestones(); }
+        if (firstTouch) { deriveColorLogMilestones(); deriveStagingMilestones(); optLightSoon(); }
         else if (isMilestonesMigrationPending()) showToast('Not saved: the casting_milestones table does not exist yet — run migration/casting-milestones.sql in Supabase.', 'error');
     } catch (err) {
         logger.error('[milestones] save failed', err);
@@ -5946,7 +6149,10 @@ function stampPrinted(castingIds, milestone) {
         // ... and what those color logs said (2026-12-14): a log edited afterwards goes orange too.
         const recipeNow = milestone === 'Color Log' ? clRecipeSet(id) : '';
         const colourNote = milestone === 'Color Log' && currentCastingInventoryLoadedFor === currentProjectNumber ? withInvMark('', 'cl=' + invColourSet(id) + (recipeNow ? ';cr=' + recipeNow : '')) : null;
-        msSet(id, milestone, final ? MS.GREEN : MS.ORANGE, { note: final ? colourNote : withInvMark(EARLY_PRINT_NOTE, invEarlyMarks(id, milestone)), stamp: true });
+        // The Optimizer Hours print remembers the hours and tasks on the sheet (2026-12-17); a casting without hours stays red.
+        const hoursNow = milestone === OPT_LIGHT ? optSheetNow(id) : null;
+        if (hoursNow && !(hoursNow.total > 0)) continue;
+        msSet(id, milestone, final ? MS.GREEN : MS.ORANGE, { note: final ? (hoursNow ? withInvMark('', 'oh=' + hoursNow.sig) : colourNote) : withInvMark(EARLY_PRINT_NOTE, invEarlyMarks(id, milestone)), stamp: true });
         if (final && CI_DEPENDENT.includes(milestone)) invRebaseAfterPrint(id, milestone);
     }
 }
@@ -6007,6 +6213,7 @@ async function toggleClassroom(n) {
     renderClassroomMs();
 }
 function refreshInlineMs() {
+    document.querySelectorAll('[data-opt-light]').forEach(el => { el.outerHTML = optMsCellHtml(el.dataset.optLight); });
     document.querySelectorAll('[data-ms-track]').forEach(el => { el.innerHTML = trackMsInner(el.dataset.msTrack); });
     renderClassroomMs();
     document.querySelectorAll('.pp-appr-cell[data-casting-id]').forEach(el => { el.outerHTML = apprCellHtml(el.dataset.castingId, el.dataset.milestone); });
@@ -6932,6 +7139,7 @@ function ciBoxHtml(castings) {
     }).join('');
 }
 function updateMsFloat() {
+    scheduleOptReprintFloat();
     const formView = document.getElementById('pp-form-view');
     const show = msOn() && !!currentProjectNumber && currentCastings.length > 0 && !!formView && !formView.hidden;
     let html = '';
@@ -6944,7 +7152,7 @@ function updateMsFloat() {
             case 'approvals': html = ''; break;  // the grid is the status
             case 'casting-layout': if (clSelectedCastingId) html = msCastHead(clSelectedCastingId) + msLine(clSelectedCastingId, 'Casting Layout') + msCiLine(clSelectedCastingId) + layoutConditionHtml(clSelectedCastingId); break;
             case 'jig-list': if (msJigCastingId) html = msCastHead(msJigCastingId) + msLine(msJigCastingId, 'Jig List') + msCiLine(msJigCastingId) + jigConditionHtml(msJigCastingId); break;
-            case 'optimizer': if (currentOptCastingId) html = msCastHead(currentOptCastingId) + msLine(currentOptCastingId, 'Final Optimizer HRS'); break;
+            case 'optimizer': if (currentOptCastingId) html = msCastHead(currentOptCastingId) + optMsLine(currentOptCastingId); break;
             case 'staging': if (currentStagingCastingId) html = msCastHead(currentStagingCastingId) + msLine(currentStagingCastingId, 'Staging'); break;
             case 'color-log': html = msListChips(scoped, 'Color Log'); break;
             case 'info': html = msListChips(scoped, 'Shop Folder Cover', 'Final Shop Folder Cover'); break;
@@ -6970,8 +7178,6 @@ function updateMsFloat() {
             if (tb) { const id = tb.dataset.msLayoutTables; openCondTablesModal(layoutConditionOf(id), layoutConditionEffSide(id) || 'A'); }
         });
         msFloatEl.addEventListener('change', (e) => {
-            const cb = e.target.closest('[data-ms-opt-done]');
-            if (cb) { msSet(cb.dataset.msOptDone, 'Final Optimizer HRS', cb.checked ? MS.GREEN : MS.RED, { note: cb.checked ? 'Final hours confirmed' : null, stamp: true }); return; }
             const sel = e.target.closest('[data-ms-layout-cond]');
             if (sel) { handleLayoutConditionPick(sel.dataset.msLayoutCond, sel.value); return; }
             const sideSel = e.target.closest('[data-ms-layout-side]');
@@ -12695,8 +12901,7 @@ function wireEvents() {
     }
 
     optColumns.addEventListener('click', (e) => {
-        const msBtn = e.target.closest('button[data-action="toggle-final-hours"]');
-        if (msBtn) { toggleFinalHours(msBtn.dataset.castingId); return; }
+        if (e.target.closest('[data-opt-light]')) { showToast('This light sets itself: orange once hours are entered, green when the Optimizer Hours are printed.', 'info', 5000); return; }
         const readyBtn = e.target.closest('button[data-action="toggle-ready"]');
         if (readyBtn) { toggleReady(readyBtn.dataset.castingId); return; }
         if (e.target.closest('[data-action="goto-staging"]')) { setActiveTab('staging'); activateStagingTab(); return; }
@@ -18477,21 +18682,26 @@ async function handlePrintPackingList(crateId) {
 
 // ---------- Print Optimizer Hours ----------
 
-function openOptPrintModal() {
+/** ids: only these castings, in any phase (the "print them again" box); nothing = the castings of the phase in view. */
+async function openOptPrintModal(ids = null) {
     const modal = document.getElementById('pp-opt-print-modal');
     const list = document.getElementById('pp-opt-print-modal-list');
     if (!modal || !list) return;
+    await optFreshForPrint();
 
-    const phaseScoped = getCastingsForActivePhase();
+    const phaseScoped = Array.isArray(ids) ? currentCastings.filter(c => ids.includes(c.id)) : getCastingsForActivePhase();
     if (!phaseScoped || phaseScoped.length === 0) {
         list.innerHTML = `<div class="pp-track-print-empty">No castings to print. Add a casting first.</div>`;
     } else {
         list.innerHTML = phaseScoped.map(c => {
             const phases = getPhasesFor(c.id);
-            const total = phases.reduce((s, p) => s + (typeof p.hours === 'number' ? p.hours : 0), 0);
+            const days = optScheduler ? optStagedCells(String(c.casting_number || '')).filter(x => x.hours != null || x.taskName) : [];
+            const perDay = days.some(x => Number(x.hours) > 0);          // the sheet lists the staged days then
+            const n = perDay ? days.length : phases.length, total = optHoursOf(c);
             const num = c.casting_number || '(no #)';
-            const desc = c.description ? escapeHtml(c.description) : '';
-            const totalLabel = `${total} hr${total === 1 ? '' : 's'} · ${phases.length} task${phases.length === 1 ? '' : 's'}`;
+            const phName = Array.isArray(ids) && currentPhasesEnabled ? currentPhases.find(p => p.id === c.phase_id)?.phase_name : '';
+            const desc = escapeHtml([phName, c.description].filter(Boolean).join(' · '));
+            const totalLabel = `${total} hr${total === 1 ? '' : 's'} · ${n} ${perDay ? 'day' : 'task'}${n === 1 ? '' : 's'}`;
             return `
                 <label class="pp-opt-print-row">
                     <input type="checkbox" class="pp-opt-print-checkbox" data-casting-id="${escapeAttr(c.id)}" checked />
@@ -18504,6 +18714,19 @@ function openOptPrintModal() {
     }
 
     modal.hidden = false;
+}
+
+/** The sheet is printed from what this screen holds: let a value typed a moment ago land, and when another screen has
+ *  changed the hours since, load them first. A check that fails never holds up the print. */
+async function optFreshForPrint() {
+    const wait = 1000 - (Date.now() - optLastEditAt);
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    const pn = currentProjectNumber;
+    if (!pn) return;
+    try {
+        const stored = await optSheetsStored(pn, currentCastings);
+        if (currentProjectNumber === pn && currentTab === 'optimizer' && currentCastings.some(c => stored.has(c.id) && stored.get(c.id).sig !== optSheetNow(c.id).sig)) await activateOptimizerTab();
+    } catch (err) { logger.warn('[project-portal] hours not re-read before the print:', err); }
 }
 
 function closeOptPrintModal() {
@@ -18630,6 +18853,7 @@ function handlePrintOptimizer(castingIds) {
     const projectNumber = currentProjectNumber || '';
     const projectName = document.getElementById('pp-f-project_name')?.value || '';
     const html = buildOptPrintHtml(selected, projectNumber, projectName);
+    msArmStamp(selected.map(c => c.id), OPT_LIGHT);
 
     const prior = document.getElementById('pp-opt-print-frame');
     if (prior) prior.remove();

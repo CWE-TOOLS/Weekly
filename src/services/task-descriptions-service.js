@@ -50,12 +50,13 @@ function s(v) {
  * @returns {Promise<Map<string, {description: string, castingSide: string|null}>>}
  *   Map keyed `${casting_number}|${department}|${day_number}` (project is fixed).
  */
-export async function fetchForProject(projectNumber) {
+export async function fetchForProject(projectNumber, opts = {}) {   // strict: an error is thrown, never an empty answer (2026-12-17)
     const out = new Map();
     const pnum = s(projectNumber);
     if (!pnum) return out;
 
     const client = await getClient();
+    if (!client && opts.strict) throw new Error('no database connection');
     if (!client) return out;
 
     let { data, error } = await client
@@ -71,6 +72,7 @@ export async function fetchForProject(projectNumber) {
 
     if (error) {
         logger.error('[task-descriptions] fetchForProject error:', error);
+        if (opts.strict) throw error;
         return out;
     }
 

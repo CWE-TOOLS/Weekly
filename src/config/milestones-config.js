@@ -15,9 +15,13 @@ export const MANUAL_MILESTONES = [
 ];
 
 export const AUTO_MILESTONES = [
-    'Color Log', 'Casting Inventory', 'Labels', 'Final Tracking',
+    'Color Log', 'Final Optimizer HRS', 'Casting Inventory', 'Labels', 'Final Tracking',
     'Batching Sheets', 'Casting Layout', 'Shop Folder Built', 'Shop Folder Cover', 'Jig List', 'Staging'
 ];
+
+/** AUTO columns that are never clicked on the board, not even for a casting the portal has no record of yet (the other
+ *  AUTO columns keep the old hand-set cell there). It was P. MANUAL until 2026-12-17, so no hand-set cell depends on it. */
+export const NEVER_CLICKED_MILESTONES = ['Final Optimizer HRS'];
 
 /** The portal's "Releasability approvals" box (Casting Inventory tab; its own tab until 2026-11-19): one row per casting, these P. MANUAL columns.
  *  (Shop Folder Built is not here — Print INITIAL Cover on Project Info sets it.) */
@@ -25,7 +29,7 @@ export const APPROVALS_TAB_ITEMS = ['Approved SDs', 'Sample Approval'];
 
 /** P. MANUAL: a person ticks it, but it can be ticked in the portal (a board-style cell on the tab) as well as on
  *  the board. Both write the same casting_milestones row, so they never disagree. */
-export const PORTAL_MANUAL_MILESTONES = ['Final Optimizer HRS', 'Approved SDs', 'Sample Approval', 'Classroom #1', 'Classroom #2', 'Classroom #3'];
+export const PORTAL_MANUAL_MILESTONES = ['Approved SDs', 'Sample Approval', 'Classroom #1', 'Classroom #2', 'Classroom #3'];
 
 /** Board header tag to show instead of the kind's default (the Classrooms stay labelled MANUAL on the board
  *  although they can also be ticked on the portal's Class Rooms tab). */
@@ -40,7 +44,7 @@ export const MILESTONE_HOW = {
     'Approved SDs': "Click the cell here, or tick it in the Releasability approvals box on the portal's Casting Inventory tab; both write the same record.",
     'Sample Approval': "Click the cell here, or tick it in the Releasability approvals box on the portal's Casting Inventory tab; both write the same record.",
     'Color Log': 'Orange once a colour is picked on any Casting Inventory row of the casting; green when Print Color Log is printed for it. Orange again when the casting gets another colour, or when the color log itself is edited after the print (ingredients, amounts, units, cement, cast method, finishing or sealing notes); green when it is put back or printed again.',
-    'Final Optimizer HRS': "Click the cell here, or the FINAL HRS cell on the portal's Optimizer Hours tab, when the hours are final.",
+    'Final Optimizer HRS': "Red = no hours on the portal's Optimizer Hours tab. Orange once hours are entered. Green when the Optimizer Hours are printed for that casting (Print Optimizer on that tab). Orange again when the hours or tasks change after the print; green when they are put back or printed again. Staging notes alone do not count.",
     'Rebar/Drilling Layout': 'Click the cell to change it (nothing in the portal sets it yet).',
     'Casting Inventory': 'Red = nothing entered. Orange = being entered, or the PM pressed Ready for engineering. Green = engineering pressed Casting Inventory ready (the inventory is locked). Make changes reopens it and it goes orange again. Casting Inventory ready also settles anything printed through the hold before: still as printed → green, changed since → stays orange with a note.',
     'Labels': "Green when the labels are printed from the Tracking tab. Orange if they were printed before the inventory was final, or the inventory's types or quantities changed after: print them again. A size change alone does not count, the labels show no size.",

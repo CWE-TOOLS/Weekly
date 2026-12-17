@@ -4556,6 +4556,23 @@ body.pp-printing .pp-tab-panel[data-panel="color-log"] { display: none !importan
 .pp-opt-ms-label { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #475569; }
 .pp-opt-col-total .pp-opt-ms { margin-left: auto; }
 .pp-opt-ms-orange .pp-opt-ms-box { background: #FFA726; }
+/* the Optimizer Hours light sets itself (2026-12-17): nothing to click */
+.pp-opt-ms-auto, .pp-opt-ms-auto:hover, .pp-opt-ms-auto:focus, .pp-opt-ms-auto:active { cursor: default; background: none; box-shadow: none; }
+.pp-opt-ms-auto:hover .pp-opt-ms-box { filter: none; transform: none; box-shadow: 0 2px 3px rgba(0, 0, 0, 0.18); }
+/* "Reprint Optimizer Hours" floating box (2026-12-17); under a zoomed casting layout (z 55) */
+.pp-opt-reprint-float { position: fixed; right: 16px; width: 320px; max-width: calc(100vw - 32px); z-index: 54; box-sizing: border-box; background: #fff7ed; border: 3px solid #ea580c; border-radius: 8px; color: #7c2d12; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; box-shadow: 0 10px 30px rgba(154, 52, 18, 0.3); }
+.pp-opt-reprint-float[hidden] { display: none; }
+.pp-opt-reprint-title { font-size: 15px; font-weight: 900; color: #c2410c; letter-spacing: 0.03em; }
+.pp-opt-reprint-text { font-weight: 600; }
+.pp-opt-reprint-list { margin: 0; padding-left: 18px; max-height: 30vh; overflow: auto; font-size: 13px; font-weight: 800; }
+.pp-opt-reprint-list span { font-weight: 500; }
+.pp-opt-reprint-actions { display: flex; gap: 8px; align-items: center; }
+.pp-opt-reprint-actions button { border-radius: 4px; padding: 7px 12px; font-size: 12px; font-weight: 700; cursor: pointer; }
+.pp-opt-reprint-print, .pp-opt-reprint-print:focus { background: #ea580c; color: #fff; border: 1px solid #ea580c; }
+.pp-opt-reprint-print:hover { background: #c2410c; color: #fff; }
+.pp-opt-reprint-later, .pp-opt-reprint-later:focus { background: #fff; color: #7c2d12; border: 1px solid #fdba74; }
+.pp-opt-reprint-later:hover { background: #ffedd5; color: #7c2d12; }
+@media print { .pp-opt-reprint-float { display: none !important; } }
 /* Releasability Approvals tab */
 /* Releasability approvals box on the Casting Inventory tab (2026-11-19): folded = the column heads only */
 .pp-appr-card { margin: 14px 0 0; background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #0f172a; border-radius: 8px; padding: 10px 12px; }

@@ -10,7 +10,7 @@
 import { getMonday, getWeekMonth, getWeekOfMonth } from '../../utils/date-utils.js';
 import { TRACKING_ITEMS, TRACKING_ITEM_LABELS, TRACKING_ITEM_ABBREVIATIONS, STATUS, STATUS_DISPLAY, FOLDABLE_ITEMS, FOLD_TOGETHER, defaultStatusOf } from '../../config/releasability-config.js?v=20261217-2';
 import { isWeekCollapsed } from './releasability-state.js';
-import { AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, BOARD_TAG_OVERRIDE, MS_TO_BOARD, milestonesApply, MILESTONE_HOW } from '../../config/milestones-config.js';
+import { AUTO_MILESTONES, NEVER_CLICKED_MILESTONES, PORTAL_MANUAL_MILESTONES, BOARD_TAG_OVERRIDE, MS_TO_BOARD, milestonesApply, MILESTONE_HOW } from '../../config/milestones-config.js?v=20261217-7';
 
 // Portal-driven milestones (2026-10-15): "<project#>#<CAST#>" and "<project#>#<CAST#>@<phaseId>" -> Map(milestone -> row)
 let milestoneLookup = new Map();
@@ -743,7 +743,7 @@ function createStatusCell(project, trackingItem) {
   // clickable — its first click creates the record.
   const msRow0 = (AUTO_MILESTONES.includes(trackingItem) || PORTAL_MANUAL_MILESTONES.includes(trackingItem)) && isAutoRow(project)
     ? milestoneRowFor(project, trackingItem) : null;
-  const auto = AUTO_MILESTONES.includes(trackingItem) && isAutoRow(project) && !!msRow0;
+  const auto = AUTO_MILESTONES.includes(trackingItem) && isAutoRow(project) && (!!msRow0 || NEVER_CLICKED_MILESTONES.includes(trackingItem));
   const pman = PORTAL_MANUAL_MILESTONES.includes(trackingItem) && isAutoRow(project);
   const msRow = msRow0;
   const status = msRow
