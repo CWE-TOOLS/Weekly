@@ -6909,6 +6909,8 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
 .pp-inv-row.pp-inv-row-remake .pp-inv-remake-cell { color: #b91c1c; font-weight: 700; border-color: #fca5a5; background: #fef2f2; }
 .pp-cast-card-ms-action { display: inline-flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .pp-ms-ci-pm, .pp-ms-ci-eng { display: inline-flex; gap: 6px; align-items: center; }
+.pp-ms-btn-sort { background: #fff; color: #334155; box-shadow: inset 0 0 0 1px #94a3b8; }
+.pp-ms-btn-sort:hover { background: #f1f5f9; }
 .pp-ms-btn-pm { background: #1d4ed8; }
 .pp-ms-btn-pm:hover { background: #1e40af; }
 .pp-ms-btn-eng { background: #16a34a; }

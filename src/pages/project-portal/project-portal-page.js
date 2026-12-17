@@ -85,7 +85,7 @@ import {
     updateInventoryItem,
     deleteInventoryItem,
     setInventoryOrder
-} from '../../services/inventory-service.js?v=20261111-4';
+} from '../../services/inventory-service.js?v=20261217-1';
 import {
     loadColorLogForProject,
     loadColorLogsForProject,
@@ -1592,8 +1592,57 @@ function ciCardRowHtml(c) {
     return `<div class="pp-cast-card-ms pp-ms-ci-${s}">
         ${msDot(s)}<span class="pp-cast-card-ms-state">${escapeHtml(st.label)}</span>
         ${msNote(r) ? `<span class="pp-cast-card-ms-note">${escapeHtml(msNote(r))}${since ? ' · ' + escapeHtml(since) : ''}</span>` : ''}
-        <span class="pp-cast-card-ms-action">${action}</span>
+        <span class="pp-cast-card-ms-action">${invSortButtonHtml(c.id)}${action}</span>
     </div>`;
+}
+
+// ---- Sort by type (2026-12-17) ----
+// user: "i need to press it and it puts the types in the casting in alpha-numeric order ... it doesn't need to be
+// automatic". Only on the press. Numbers count as numbers (M2 before M13), rows without a type go last, and rows of
+// the same type keep their order among themselves, so no panel number changes.
+const invSorting = new Set();      // castings whose new order is being saved
+function invSortedByType(rows) {
+    const key = r => String(r.type || '').trim();
+    return rows.slice().sort((a, b) => {
+        const x = key(a), y = key(b);
+        if (!x || !y) return (x ? 0 : 1) - (y ? 0 : 1);
+        return x.localeCompare(y, 'en', { numeric: true, sensitivity: 'base' });
+    });
+}
+/** Not offered on a ready (final, read-only) inventory, or with fewer than two rows. */
+function invSortButtonHtml(castingId) {
+    if (ciLockedById(castingId) || getInventoryFor(castingId).length < 2) return '';
+    return `<button type="button" class="pp-ms-btn pp-ms-btn-sort" data-action="sort-by-type" title="Puts the rows of this casting in order by type: A to Z, 1, 2, 10. Only the order changes.">Sort by type</button>`;
+}
+async function handleSortByType(castingId) {
+    if (invSorting.has(castingId)) return;
+    const casting = currentCastings.find(c => c.id === castingId);
+    if (!casting) return;
+    invSorting.add(castingId);
+    try {
+        await flushPendingSaves();                 // a type still being typed counts
+        const before = getInventoryFor(castingId).slice();
+        const after = invSortedByType(before);
+        if (after.every((r, i) => r === before[i])) { showToast(`Cast ${casting.casting_number}: already in order by type.`); return; }
+        if (inventoryEditBlocked(casting, sim => { sim.inv.set(castingId, invSortedByType(sim.inv.get(castingId) || [])); })) return;
+        const oldOrder = before.map(r => r.sort_order);
+        after.forEach((r, i) => { r.sort_order = i; });
+        setInventoryFor(castingId, after);
+        renderCastings();
+        try {
+            await setInventoryOrder(after.map(r => r.id));
+        } catch (err) {
+            logger.error('[project-portal] sort by type failed:', err);
+            before.forEach((r, i) => { r.sort_order = oldOrder[i]; });
+            setInventoryFor(castingId, before);
+            renderCastings();
+            showToast('The new order was not saved: ' + (err.message || err), 'error', 6000);
+            return;
+        }
+        syncTrackingFromInventory();
+        msInventoryChanged(castingId);
+        showToast(`Cast ${casting.casting_number}: sorted by type.`);
+    } finally { invSorting.delete(castingId); }
 }
 
 function renderInventoryBody(casting, items) {
@@ -13305,6 +13354,8 @@ function wireEvents() {
             handleDeleteCasting(castingId);
         } else if (action === 'ms-ci-advance') {
             ciAdvance(castingId);
+        } else if (action === 'sort-by-type') {
+            handleSortByType(castingId);
         } else if (action === 'ms-ci-pm') {
             ciPmReady(castingId);
         } else if (action === 'ms-ci-unlock') {

@@ -200,11 +200,14 @@ export async function setInventoryOrder(idsInOrder) {
     const client = await getClient();
     if (!client) throw new Error('Supabase client unavailable');
 
-    await Promise.all(idsInOrder.map((id, idx) =>
+    const results = await Promise.all(idsInOrder.map((id, idx) =>
         client.from(TABLE)
             .update({ sort_order: idx })
             .eq('id', id)
     ));
+    // the client reports a refused save in the result, it does not throw (2026-12-17)
+    const failed = results.find(r => r && r.error);
+    if (failed) throw failed.error;
 }
 
 function cleanText(v) {
