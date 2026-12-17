@@ -1140,8 +1140,12 @@ async function refreshInfoValue(projectNumber) {
  */
 function autoGrowTextarea(el) {
     if (!el) return;
+    // Measuring collapses the box for a moment. Under a long one (the earlier notes of 0896) the page gets shorter
+    // than where it is scrolled to and the browser drops the view to the bottom: put it back (user 2026-12-17).
+    const page = document.scrollingElement, y = page ? page.scrollTop : 0;
     el.style.height = 'auto';
     el.style.height = el.scrollHeight + 'px';
+    if (y > 0 && page.scrollTop !== y) page.scrollTo({ top: y, behavior: 'instant' });
 }
 
 function applyStatusColor() {
