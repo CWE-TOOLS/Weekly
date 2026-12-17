@@ -141,6 +141,7 @@ import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReductio
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
 import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
 import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows, invTypeColourFingerprintRows, printRebase, invMarkMatches, marksUpgraded } from '../../services/inventory-marks.js?v=20261210-10';
+import { recordShopNeed, WB_NEED_PREFIX } from '../../utils/week-batch-track.js?v=20261210-1';
 import { loadMilestonesForProject, saveMilestone, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js';
 import { loadJigListsForProject as loadJigListsForScrim, scrimForInventory, scrimForCastings } from '../../services/jig-list-service.js?v=20261124-2';
 import { loadReadyFlags, setReadyFlag, loadSettingRows, setSettingRow, loadScheduleForCastings, OPT_SCHEDULER_PREFIX } from '../../services/schedule-service.js?v=20261120-1';
@@ -6075,7 +6076,7 @@ function invOutOfDatePrints(castingId, reprint = null) {
     const keep = new Map();
     for (const m of CI_DEPENDENT) {
         const r = msRow(castingId, m);
-        if (!r || r.status !== MS.ORANGE || !(r.note === INV_CHANGED_NOTE || (m === 'Batching Sheets' && batchDaysChanged(r.note).length))) continue;
+        if (!r || r.status !== MS.ORANGE || !(r.note === INV_CHANGED_NOTE || r.note === DAYS_CHANGED_NOTE || (m === 'Batching Sheets' && batchDaysChanged(r.note).length))) continue;
         if (m === 'Batching Sheets' && reprint === 'same') continue;     // it turns green in a moment: its tickets come out the same
         keep.set(m, invBaselineIsAsPrinted(castingId, r));
     }
@@ -6274,7 +6275,7 @@ function msInventoryChanged(castingId) {
             && (m !== 'Final Tracking' || invTrackingColoursAsPrinted(castingId));   // the sheet shows the colour of every type
         if (asPrinted) {
             // this print's fields are back as printed; the stamp stays. Only when the mark really is the printed one.
-            if (r.status === MS.ORANGE && r.note === INV_CHANGED_NOTE && invBaselineIsAsPrinted(castingId, r)) msSet(castingId, m, MS.GREEN, { note: null });
+            if (r.status === MS.ORANGE && r.note === INV_CHANGED_NOTE && invBaselineIsAsPrinted(castingId, r) && !(m === 'Batching Sheets' && daysMovedSincePrint(castingId, m))) msSet(castingId, m, MS.GREEN, { note: null });
         } else if (r.status === MS.GREEN && !String(r.note || '').startsWith(LAYOUT_CONDITION_PREFIX)) {
             msSet(castingId, m, MS.ORANGE, { note: INV_CHANGED_NOTE });
             if (SIZE_JUDGED.includes(m)) scheduleSizeJudge(castingId, m);     // orange first; green again when the sheet comes out the same
@@ -6507,7 +6508,7 @@ async function ciBatchReprintCheck(castingId) {
     try { await ensureBatchTicketsLoaded(); } catch { return 'changed'; }
     await ensureCastDays();      // a split casting is compared day by day
     // a day that is still waiting for its reprint is never "the same": its paper is the old one whatever the ticket says now
-    const verdict = (colourMoved || waiting.length) ? 'changed' : (btReprintCheck(castingId) === 'same' ? 'same' : 'changed');
+    const verdict = (colourMoved || waiting.length) ? 'changed' : (btReprintCheck(castingId) === 'same' && !(daysMovedSincePrint(castingId, 'Batching Sheets') && btChangedDays(castingId)?.changed.length) ? 'same' : 'changed');
     if (verdict === 'changed') { const days = btReprintDays(castingId, waiting, colourMoved); if (days) ciReprintDays.set(castingId, days); }
     return verdict;
 }
@@ -8148,10 +8149,11 @@ async function loadLayoutDaysFor(ids) {
 }
 async function saveLayoutDays() {
     const id = clSelectedCastingId;
-    const store = castDaysToStore(id, clDaysCfg);
+    const store = castDaysToStore(id, clDaysCfg), before = castDaysCfgBy.get(id) || null;
     try {
         await setSettingRow(LAYOUT_DAYS_PREFIX + id, layoutDaysEmpty(store) ? null : store);
         if (layoutDaysEmpty(store)) castDaysCfgBy.delete(id); else castDaysCfgBy.set(id, store);
+        daysSplitChanged(id, before, store, clSelectedCastingId === id && clLayoutPositions.length > 0);     // the printed lights follow (2026-12-17)
         if (clSelectedCastingId === id) clDaysCfg = castDaysCfgOf(id);     // another casting may have been picked meanwhile
         return true;
     }
@@ -14395,9 +14397,15 @@ function btReprintCheck(castingId) {
  *  Returns { changed, needed }, or null when the days cannot be told apart (not split, every day changes, none does):
  *  the whole casting is printed again, as before. */
 function btReprintDays(castingId, waiting = [], colourMoved = false) {
+    const d = btDays(castingId) ? btChangedDays(castingId, waiting, colourMoved) : null;
+    return (d && d.changed.length && d.changed.length < d.needed.length) ? { changed: d.changed, needed: d.needed } : null;
+}
+/** Every cast day with pieces (needed) and those whose tickets do not come out as they are on file (changed). A casting
+ *  that is not split is Day 1. batched = it has at least one filled-in ticket at all. null = no such casting. */
+function btChangedDays(castingId, waiting = [], colourMoved = false) {
     const casting = currentCastings.find(c => c.id === castingId), info = btDays(castingId);
-    if (!casting || !info) return null;
-    const needed = info.totals.map((t, i) => (t.pcs > 0 ? i + 1 : 0)).filter(Boolean);
+    if (!casting) return null;
+    const needed = info ? info.totals.map((t, i) => (t.pcs > 0 ? i + 1 : 0)).filter(Boolean) : [1];
     const list = getBatchTicketList(castingId);
     const blank = (t) => t.cuFt === null || t.cuFt === undefined || String(t.cuFt).trim() === '';
     const changed = needed.filter(n => {
@@ -14412,7 +14420,7 @@ function btReprintDays(castingId, waiting = [], colourMoved = false) {
             return !tot || !tot.cuFtComplete || !tot.ffComplete || !btTicketSameAsInventory(casting, t, tot);
         });
     });
-    return (changed.length && changed.length < needed.length) ? { changed, needed } : null;
+    return { changed, needed, batched: (batchTickets.get(castingId) || []).some(t => !blank(t)) };
 }
 async function ensureBatchTicketsLoaded() {
     await ensureBatchRules();   // whoever compares or prints tickets plans them with the job's own batching rules
@@ -15325,6 +15333,181 @@ async function loadWeeklyCastDates(projectNumber) {
 // the labels, the tracking sheet, the layout print and the weekly's Cast and Demold cards all read that one row.
 // The DAYS and their dates always come from the weekly's Cast cards: nothing about dates is typed here.
 let castDaysCfgBy = new Map();     // casting id -> its split (only castings with 2+ cast days are asked for)
+
+// ---- The prints follow the split (2026-12-17) ----
+// user (0383 T10): "RB casting layout didn't change to orange (from green) when the casting inventory got changed from a
+// one day to 2 day casting". Casting Layout, Final Tracking, Labels and Batching Sheets all print day by day, so a split
+// that changes after the print puts them back to orange. The split is saved apart from the inventory (and can change
+// while the inventory is final), so the [inv:...] marks know nothing of it: it is looked at each time it is saved.
+//   days_printed:<castingId> = { "<milestone>": { stamp, sig, was, set, lost } }
+//     stamp  the print it belongs to (the light's stamped_at): printed again since = the record is old and ignored
+//     sig    the split that print was made with         was   the light before this turned it: { status, note }
+//     set    the note this wrote (batch tickets), with tix = the tickets and recipes it was made from, and shop = true
+//            when the weekly's "needs new tickets" record came from this change
+//     lost  saved spots on the tables were forgotten: never green again by itself
+// Put back as printed = the light goes back to what it was. Batch tickets only go orange for a day whose BATCHES change.
+// The Jig List has no days. A casting that has been cast, and a layout under a special condition, are left alone.
+const DAYS_PRINTED_PREFIX = (typeof window !== 'undefined' && window.__DAYS_PRINTED_PREFIX) || 'days_printed:';
+const DAYS_CHANGED_NOTE = 'Cast days changed after this was printed — print it again';
+const TICKETS_CHANGED_NOTE = 'Batch tickets changed after this was printed — print it again';      // = BATCH_CHANGED_NOTE of utils/batch-change-watch.js
+const DAY_PRINTS = ['Casting Layout', 'Final Tracking', 'Labels'];
+let daysPrintedBy = new Map();     // casting id -> the record above, as last read
+const daysCheckQueue = new Map();
+/** One split as one print sees it ('whole' = not split). Labels and tracking sheets name each panel; the layout and the
+ *  batch tickets only depend on how many pieces of each row cast on each day. */
+function daysPrintSig(castingId, store, milestone) {
+    const c = currentCastings.find(x => x.id === castingId), nDays = castDatesOf(c).length;
+    const rows = getInventoryFor(castingId);
+    const cfg = rows.length ? resolveLayoutDays(store, rows) : normLayoutDays(store);
+    if (!layoutDaysSplit(cfg, nDays)) return 'whole';
+    const on = Object.entries(cfg.assign).filter(([, d]) => d > 1 && d <= nDays);
+    const byPanel = milestone === 'Labels' || milestone === 'Final Tracking' || !rows.length;
+    const list = byPanel ? on.map(([k, d]) => k + '=' + d)
+        : Object.entries(layoutDayRows(Object.fromEntries(on), rows)).flatMap(([id, per]) => Object.entries(per).map(([d, n]) => `${id}=${d}x${n}`));
+    return invHash((byPanel ? 'p|' : 'r|') + list.sort().join('|')) + '-' + on.length;
+}
+/** What is remembered of the light's LAST print (null = nothing, or it has been printed again since). */
+function daysPrintedRec(castingId, milestone) {
+    const rec = daysPrintedBy.get(castingId)?.[milestone], stamp = msRow(castingId, milestone)?.stamped_at;
+    return rec && typeof rec.sig === 'string' && Date.parse(rec.stamp || '') === Date.parse(stamp || '') ? rec : null;
+}
+/** The split is not the one this print was made with. */
+function daysMovedSincePrint(castingId, milestone) {
+    const rec = daysPrintedRec(castingId, milestone);
+    return !!rec && rec.sig !== daysPrintSig(castingId, castDaysCfgBy.get(castingId) || null, milestone);
+}
+/** The batch tickets on file, their colour logs and the job's batching rules as one mark: while the split was moved and
+ *  moved back, did anything else change what a ticket prints? '' = cannot tell. */
+function daysTicketsMark(castingId) {
+    const list = (batchTickets.get(castingId) || []).filter(t => String(t.cuFt ?? '').trim() !== '').map(t => JSON.stringify(t)).sort();
+    const logs = [];
+    for (const t of batchTickets.get(castingId) || []) {
+        if (String(t.cuFt ?? '').trim() === '') continue;
+        const log = t.colorLogId ? getColorLogByIdSync(t.colorLogId) : currentColorLogs[0];
+        if (!log) return '';
+        logs.push(clSheetSig(log));
+    }
+    return invHash(JSON.stringify([list, logs.sort(), btSizing()])) + '-' + list.length;
+}
+/** The split of a casting has just been saved (never awaited, never throws): one check at a time per casting. */
+function daysSplitChanged(castingId, before, after, spots = false) {
+    if (!msOn() || !castingId) return;
+    const pn = currentProjectNumber;
+    const run = () => daysPrintCheck(pn, castingId, before, after, spots).catch(err => {
+        logger.error('[milestones] cast-day split: the printed lights could not be checked', err);
+        showToast(`${msCastName(castingId)}: the cast days were saved, but the Releasability Board could not be checked. If the layout, tracking, labels or batch tickets were printed already, print them again.`, 'warning', 12000);
+    });
+    daysCheckQueue.set(castingId, (daysCheckQueue.get(castingId) || Promise.resolve()).then(run));
+}
+async function daysPrintCheck(pn, castingId, before, after, spots) {
+    const here = () => currentProjectNumber === pn;
+    const casting = currentCastings.find(c => c.id === castingId);
+    if (!here() || !casting || castDayInfo(casting).state === 'done') return;      // already cast: its papers were used as printed
+    if (currentCastingInventoryLoadedFor !== pn) await loadAllInventoryForCurrentProject();
+    const key = DAYS_PRINTED_PREFIX + castingId;
+    const stored = (await loadSettingRows([key], { strict: true })).get(key);
+    if (!here()) return;
+    daysPrintedBy.set(castingId, stored && typeof stored === 'object' ? { ...stored } : {});
+    const recs = daysPrintedBy.get(castingId);
+    const jobs = [], again = [], back = [];
+
+    for (const m of DAY_PRINTS) {
+        const r = msRow(castingId, m);
+        if (!r || String(r.note || '').startsWith(LAYOUT_CONDITION_PREFIX)) continue;
+        const old = daysPrintedRec(castingId, m);
+        const sig = old ? old.sig : daysPrintSig(castingId, before, m), now = daysPrintSig(castingId, after, m);
+        const lost = m === 'Casting Layout' && (!!(old && old.lost) || spots);
+        if (r.status === MS.ORANGE && r.note === DAYS_CHANGED_NOTE) {
+            if (old && lost && !old.lost) recs[m] = { ...old, lost: true };
+            if (!old || lost || now !== sig) continue;
+            jobs.push(() => daysLightBack(castingId, m, old.was));
+            back.push(m);
+        } else if (now !== sig && (r.status === MS.GREEN || (r.status === MS.ORANGE && [INV_CHANGED_NOTE, BASE_CHANGED_NOTE, EARLY_PRINT_NOTE].includes(msNote(r))))) {
+            recs[m] = { stamp: r.stamped_at || null, sig, was: { status: r.status, note: r.note || null }, ...(lost ? { lost: true } : {}) };
+            jobs.push(() => msSet(castingId, m, MS.ORANGE, { note: DAYS_CHANGED_NOTE }));
+            if (r.status === MS.GREEN || msNote(r) === EARLY_PRINT_NOTE) again.push(m);
+        }
+    }
+
+    // Batch tickets (the Jane Street page batches the casting as a whole: no days there)
+    let shop = null;
+    if (!getSpecialBatching(pn)) {
+        const m = 'Batching Sheets', r = msRow(castingId, m);
+        let d = null;
+        try { await ensureBatchTicketsLoaded(); d = btChangedDays(castingId); }
+        catch (err) { logger.warn('[milestones] batch tickets could not be compared after a cast-day change: treated as changed', err); d = { needed: [1], changed: [1], batched: true }; }
+        if (!here()) return;
+        daysPrintedBy.set(castingId, recs);                    // the splits may have been read again while waiting
+        const old = daysPrintedRec(castingId, m);
+        const sig = old ? old.sig : daysPrintSig(castingId, before, m), now = daysPrintSig(castingId, after, m);
+        const split = !!btDays(castingId);
+        const noteFor = (printed, changed) => (split && changed.length < d.needed.length) ? batchDaysNote(printed, d.needed, changed) : TICKETS_CHANGED_NOTE;
+        const orange = !!r && r.status === MS.ORANGE, note = msNote(r);
+        const printedLight = !!r && (r.status === MS.GREEN || (orange && (note === EARLY_PRINT_NOTE || /^Batch tickets: Day /.test(note))));
+        const was = old && old.was ? old.was : { status: r?.status, note: r?.note || null };
+        if (d && orange && old && old.set && r.note === old.set && now === sig && !d.changed.length && old.tix && old.tix === daysTicketsMark(castingId)) {
+            jobs.push(() => daysLightBack(castingId, m, old.was));                        // the split is back as printed, and so are the tickets
+            if (old.shop) jobs.push(() => setSettingRow(WB_NEED_PREFIX + castingId, null));    // the weekly's warning came from this split only
+            back.push(m);
+        } else if (d && orange && note === INV_CHANGED_NOTE) {
+            if (!old && now !== sig) recs[m] = { stamp: r.stamped_at || null, sig };      // judged at "Casting Inventory ready"; the inventory alone must not clear it
+        } else if (d && d.batched && d.changed.length) {
+            let next = null;
+            if (printedLight) {
+                const had = orange && note !== EARLY_PRINT_NOTE ? batchDaysPrinted(note) : d.needed;        // the days printed so far
+                const waiting = orange ? batchDaysChanged(note) : [];
+                const hit = d.changed.filter(n => had.includes(n));
+                if (!split || hit.length) next = noteFor(had.filter(n => d.needed.includes(n) && !hit.includes(n)), [...new Set([...waiting, ...hit])]);
+            }
+            if (next && next !== note) {
+                const first = !(old && old.set);
+                const shopOwn = first ? !(await loadSettingRows([WB_NEED_PREFIX + castingId], { strict: true })).has(WB_NEED_PREFIX + castingId) : !!old.shop;
+                if (!here()) return;
+                recs[m] = { stamp: r.stamped_at || null, sig, was, set: next, tix: first ? daysTicketsMark(castingId) : old.tix, ...(shopOwn ? { shop: true } : {}) };
+                jobs.push(() => msSet(castingId, m, MS.ORANGE, { note: next }));          // saveMilestone tells the weekly
+                if (!(old && old.set && r.note === old.set)) again.push(m);
+            } else if (!next) {
+                // not printed for the job folder, but the shop may hold tickets printed from the weekly
+                shop = split ? batchDaysNote(d.needed.filter(n => !d.changed.includes(n)), d.needed, d.changed) : TICKETS_CHANGED_NOTE;
+            }
+        }
+    }
+
+    // the record first: a light that cannot be turned back is better than one that turns green for the wrong split
+    const live = Object.fromEntries(Object.entries(recs).filter(([m]) => daysPrintedRec(castingId, m) && !back.includes(m)));
+    daysPrintedBy.set(castingId, live);
+    if (JSON.stringify(live) !== JSON.stringify(stored || {})) await setSettingRow(key, Object.keys(live).length ? live : null);
+    for (const job of jobs) { if (!here()) return; await job(); }
+    if (shop) await recordShopNeed(castingId, 'orange', shop);
+    if (!here()) return;
+    if (again.length) showToast(`${msCastName(castingId)}: the cast days changed after printing. Print again: ${again.join(', ')}.`, 'warning', 12000);
+    else {
+        const ok = back.filter(m => msStatus(castingId, m) === MS.GREEN);      // one may still be waiting for another reason
+        if (ok.length) showToast(`${msCastName(castingId)}: the cast days are back as printed. No need to print again: ${ok.join(', ')}.`, 'success', 8000);
+    }
+}
+/** The split is back as printed: the light goes back to what it was, unless something else changed meanwhile. */
+async function daysLightBack(castingId, m, was) {
+    const early = was && was.status === MS.ORANGE && String(was.note || '').startsWith(EARLY_PRINT_NOTE);
+    if (early) {
+        await msSet(castingId, m, MS.ORANGE, { note: was.note });
+        if (ciFinal(castingId)) ciEarlyPrintsReport(castingId, ciEarlyPrintsSettle(castingId));      // marked ready in the meantime: settled now
+        return;
+    }
+    if (m === 'Batching Sheets') return void await msSet(castingId, m, was?.status === MS.ORANGE ? MS.ORANGE : MS.GREEN, { note: was?.note || null });
+    if (was && was.status === MS.ORANGE && was.note === BASE_CHANGED_NOTE) await msSet(castingId, m, MS.ORANGE, { note: BASE_CHANGED_NOTE });
+    else {
+        const base = invBaselines(castingId)[m];
+        const asPrinted = invMarkMatches(base, getInventoryFor(castingId), m) && (m !== 'Final Tracking' || invTrackingColoursAsPrinted(castingId));
+        const wasInv = was && was.status === MS.ORANGE && was.note === INV_CHANGED_NOTE;
+        if (asPrinted || (!base && !wasInv)) await msSet(castingId, m, MS.GREEN, { note: null });
+        else {
+            await msSet(castingId, m, MS.ORANGE, { note: INV_CHANGED_NOTE });
+            if (SIZE_JUDGED.includes(m)) scheduleSizeJudge(castingId, m);
+        }
+    }
+    if (m === 'Casting Layout') scheduleLayoutBaseDerive(400);                                     // a base may have changed meanwhile
+}
 /** Every Cast day of a casting on the weekly, sorted ([] while the weekly has not answered, or has none). */
 function castDatesOf(c) {
     const pn = String(currentProjectNumber || '').trim();
@@ -15371,10 +15554,13 @@ function castDaysToStore(castingId, cfg) {
 async function loadCastDaysCfgs() {
     const pn = currentProjectNumber;
     const ids = currentCastings.filter(c => castDatesOf(c).length > 1).map(c => c.id);
-    const map = new Map();
+    const map = new Map(), printed = new Map();
     try {
-        const rows = ids.length ? await loadSettingRows(ids.map(id => LAYOUT_DAYS_PREFIX + id), { strict: true }) : new Map();
-        for (const [k, v] of rows) map.set(k.slice(LAYOUT_DAYS_PREFIX.length), normLayoutDays(v));
+        const rows = ids.length ? await loadSettingRows(ids.flatMap(id => [LAYOUT_DAYS_PREFIX + id, DAYS_PRINTED_PREFIX + id]), { strict: true }) : new Map();
+        for (const [k, v] of rows) {
+            if (k.startsWith(DAYS_PRINTED_PREFIX)) { if (v && typeof v === 'object') printed.set(k.slice(DAYS_PRINTED_PREFIX.length), v); }
+            else map.set(k.slice(LAYOUT_DAYS_PREFIX.length), normLayoutDays(v));
+        }
     } catch (e) {
         logger.warn('[project-portal] cast-day splits could not be read: what is on screen stays', e);
         if (currentProjectNumber === pn) castDaysCfgOk = false;
@@ -15384,6 +15570,7 @@ async function loadCastDaysCfgs() {
     const sig = m => JSON.stringify([...m].map(([id, cfg]) => [id, layoutDaysCanon(cfg)]).sort((a, b) => a[0] < b[0] ? -1 : 1));
     const changed = sig(map) !== sig(castDaysCfgBy);
     castDaysCfgBy = map;
+    daysPrintedBy = printed;
     castDaysCfgOk = true;
     return changed;
 }
@@ -15472,7 +15659,8 @@ function invDayCellsHtml(item, info) {
 }
 /** Store a casting's split; forms that changed day leave their saved spot on the layout tables behind. */
 async function saveCastDaysCfg(castingId, cfg, movedKeys) {
-    const store = castDaysToStore(castingId, cfg);
+    const store = castDaysToStore(castingId, cfg), before = castDaysCfgBy.get(castingId) || null;
+    let spots = false;
     try { await setSettingRow(LAYOUT_DAYS_PREFIX + castingId, layoutDaysEmpty(store) ? null : store); }
     catch (e) { logger.error('[project-portal] save cast-day split failed:', e); showToast('The cast-day split was not saved: ' + (e.message || e), 'error'); return false; }
     if (layoutDaysEmpty(store)) castDaysCfgBy.delete(castingId); else castDaysCfgBy.set(castingId, store);
@@ -15483,10 +15671,12 @@ async function saveCastDaysCfg(castingId, cfg, movedKeys) {
             const keys = placeKeys(comps);
             const ids = new Set(comps.filter((c, i) => movedKeys.includes(keys[i])).map(c => c.id));
             const pos = ids.size ? await loadLayoutPositions(castingId) : [];
+            spots = pos.length > 0;
             await Promise.all(pos.filter(p => ids.has(p.component_id)).map(p => deleteLayoutPosition(p.component_id, p.area === 'A' ? 'A' : 'B')));
             if (clSelectedCastingId === castingId) clLayoutPositions = clLayoutPositions.filter(p => !ids.has(p.component_id));
         } catch (e) { logger.warn('[project-portal] forgetting the moved forms\' spots failed', e); }
     }
+    daysSplitChanged(castingId, before, store, spots);     // the printed lights follow (2026-12-17)
     return true;
 }
 /** A Day 2+ box of a row was changed: move that many of the row's pieces to (or back from) that day. */
