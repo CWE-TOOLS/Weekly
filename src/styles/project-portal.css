@@ -4574,8 +4574,35 @@ body.pp-printing .pp-tab-panel[data-panel="color-log"] { display: none !importan
 .pp-opt-reprint-later:hover { background: #ffedd5; color: #7c2d12; }
 @media print { .pp-opt-reprint-float { display: none !important; } }
 /* Labels / tracking sheet out of date (2026-12-21): the same box, stays until "OK, got it" */
-.pp-shown-float .pp-opt-reprint-list li { margin: 2px 0; }
-.pp-shown-float .pp-shown-float-how { font-weight: 500; }
+/* "Print again" (2026-12-21): the one floating box and its pop-up */
+.pp-reprint-float { cursor: pointer; }
+.pp-reprint-float:hover, .pp-reprint-float:focus-visible { background: #ffedd5; outline: none; }
+.pp-reprint-float .pp-opt-reprint-list li { margin: 2px 0; }
+.pp-reprint-count { display: inline-block; min-width: 20px; padding: 1px 6px; margin-left: 4px; border-radius: 10px; background: #c2410c; color: #fff; font-size: 12px; text-align: center; vertical-align: 1px; }
+.pp-reprint-more { align-self: flex-start; background: #ea580c; color: #fff; border-radius: 4px; padding: 7px 12px; font-size: 12px; font-weight: 700; }
+.pp-reprint-float:hover .pp-reprint-more { background: #c2410c; }
+.pp-reprint-float.pp-reprint-new { animation: pp-reprint-pulse 0.7s ease-in-out 3; }
+@keyframes pp-reprint-pulse { 0%, 100% { box-shadow: 0 10px 30px rgba(15, 23, 42, 0.22); } 50% { box-shadow: 0 0 0 9px rgba(234, 88, 12, 0.45); } }
+.pp-reprint-modal .pp-modal { max-width: 820px; display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
+.pp-reprint-modal .pp-modal-body { overflow: auto; gap: 12px; }
+.pp-reprint-modal .pp-modal-hint { margin: 0; }
+.pp-rp-actions { padding: 12px 20px 16px; margin-top: 0; border-top: 1px solid #e2e8f0; }
+.pp-rp-warn { font-size: 13px; line-height: 1.5; color: #334155; padding: 10px 12px; border-radius: 6px; background: #eff6ff; border: 1px solid #bfdbfe; }
+.pp-rp-warn[hidden] { display: none; }
+.pp-rp-warn.pp-rp-warn-strong { background: #fef2f2; border: 2px solid #dc2626; color: #7f1d1d; }
+.pp-rp-group { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
+.pp-rp-group.pp-rp-on { border-color: #ea580c; }
+.pp-rp-group-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: #f1f5f9; font-size: 14px; color: #0f172a; cursor: pointer; }
+.pp-rp-group.pp-rp-on .pp-rp-group-head { background: #ffedd5; }
+.pp-rp-group-head span { color: #64748b; font-size: 12px; }
+.pp-rp-row { display: grid; grid-template-columns: 18px 170px 170px 1fr; gap: 10px; align-items: baseline; padding: 7px 12px; border-top: 1px solid #f1f5f9; font-size: 13px; cursor: pointer; }
+.pp-rp-row:hover { background: #f8fafc; }
+.pp-rp-row input, .pp-rp-group-head input { cursor: pointer; margin: 0; align-self: center; }
+.pp-rp-kind { font-weight: 700; color: #0f172a; }
+.pp-rp-cast { font-weight: 600; color: #1e293b; }
+.pp-rp-why { color: #64748b; font-size: 12px; line-height: 1.4; }
+.pp-rp-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 10px; background: #e0e7ff; color: #3730a3; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.pp-rp-tag.pp-rp-tag-wait { background: #fee2e2; color: #991b1b; }
 /* Releasability Approvals tab */
 /* Releasability approvals box on the Casting Inventory tab (2026-11-19): folded = the column heads only */
 .pp-appr-card { margin: 14px 0 0; background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #0f172a; border-radius: 8px; padding: 10px 12px; }

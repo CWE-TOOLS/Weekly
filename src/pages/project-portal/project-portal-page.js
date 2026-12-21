@@ -349,7 +349,7 @@ function invReviewListHtml() {
 // ---- Floating "changes to review" box on the Castings tab: there as soon as a field is marked, stays
 // put while scrolling, so the marks can be accepted or rejected without leaving the tab.
 // ---- Room for a floating box (2026-11-06): while any right-side box shows, the page content moves left to clear it ----
-const FLOAT_BOX_IDS = ['pp-clay-float', 'pp-inv-float', 'pp-bt-stale-float', 'pp-bt-casts-float', 'pp-bt-slump-float', 'pp-btr-float', 'pp-opt-reprint-float', 'pp-shown-float'];
+const FLOAT_BOX_IDS = ['pp-clay-float', 'pp-inv-float', 'pp-bt-stale-float', 'pp-bt-casts-float', 'pp-bt-slump-float', 'pp-btr-float', 'pp-reprint-float'];
 let floatShiftTimer = 0;
 function syncFloatShift() {
     const open = FLOAT_BOX_IDS.some(id => { const el = document.getElementById(id); return !!el && !el.hidden; });
@@ -1320,6 +1320,7 @@ async function loadAndRenderCastings() {
     loadWeeklyCastDates(castDayFor).then(async () => {
         if (currentProjectNumber !== castDayFor) return;
         refreshCastDayOnCards();
+        scheduleReprintFloat();           // the "Print again" box leaves out castings already cast
         tabLabelSoon();                   // it waits for the cast days: a casting already cast is left alone
         refreshTypeMasterStatus();        // the "newer values" pill is not shown on a casting whose cast day has passed
         scheduleLayoutBaseDerive(400);    // a printed layout whose base sizes arrived or changed since: orange (2026-12-07)
@@ -5375,52 +5376,297 @@ async function optLightCheck() {
     } finally { optLightBusy = false; }
 }
 
-// ---- "Optimizer Hours changed, print them again": the floating box, on every tab of the job ----
-let optReprintEl = null, optReprintTimer = null;
-const optReprintLater = new Map();   // castingId -> the change "Later" was pressed for (until the job is opened again)
-let optReprintLaterFor = null;
-function optReprintKey(castingId) { const r = msRow(castingId, OPT_LIGHT); return `${r?.updated_at || ''}|${optPrintMark(r)}`; }
-function scheduleOptReprintFloat() { clearTimeout(optReprintTimer); optReprintTimer = setTimeout(() => { updateOptReprintFloat(); updateShownNotice(); }, 30); }
-function updateOptReprintFloat() {
-    if (formViewHidden() || optReprintLaterFor !== currentProjectNumber) { optReprintLater.clear(); optReprintLaterFor = formViewHidden() ? null : currentProjectNumber; }
-    const list = (msOn() && currentProjectNumber && !formViewHidden()) ? currentCastings.filter(c => optNeedsReprint(c.id)) : [];
-    const show = list.some(c => optReprintLater.get(c.id) !== optReprintKey(c.id));
-    if (!show) { if (optReprintEl) optReprintEl.hidden = true; syncFloatShift(); return; }
-    if (!optReprintEl) {
-        optReprintEl = document.createElement('div');
-        optReprintEl.id = 'pp-opt-reprint-float';
-        optReprintEl.className = 'pp-opt-reprint-float';
-        optReprintEl.setAttribute('role', 'status');
-        document.body.appendChild(optReprintEl);
-        optReprintEl.addEventListener('click', (e) => {
-            const act = e.target.closest('[data-opt-reprint]')?.dataset.optReprint;
-            const due = currentCastings.filter(c => optNeedsReprint(c.id));
-            if (act === 'later') { for (const c of due) optReprintLater.set(c.id, optReprintKey(c.id)); updateOptReprintFloat(); }
-            else if (act === 'print') openOptReprint(due.map(c => c.id));
-        });
+// ====================== "Print again": one floating box + one pop-up for every printed paper that is out of date (2026-12-21) ======================
+// user: "i also need a floating box on every tab of the portal (on the right hand side, where all other floaters are)
+// reminding what needs to be reprinted. clicking on the box opens a pop up with everything that needs to be reprinted
+// with check boxes. labels (stickers and tab) are small sticky labels, casting layout and tracking is on ledger paper
+// (that can be printed together), everything else is on letter size paper. give a warning about conflicting paper
+// sizes. expected behavior is to untick checkboxes that need to be printed at different formats".
+// What counts: a light that is ORANGE with a note that says to print again (every "changed after the print" rule
+// writes one). Not: something never printed, a casting already cast. It replaces the Optimizer Hours box (2026-12-17)
+// and the Labels / tracking notice (2026-12-21): one box, on every tab of the job, until the papers are printed again.
+// The pop-up runs each ticked print through its OWN print code (the same as its button), one after another, so the
+// lights and the print records are written by the code that always wrote them.
+const REPRINT_NOTE_RE = /print (it |them |the color log )?again/i;
+const REPRINT_PAPERS = [
+    { key: 'label',  name: 'Small sticky labels', sub: 'label printer' },
+    { key: 'ledger', name: 'Ledger paper',        sub: '11 x 17' },
+    { key: 'letter', name: 'Letter paper',        sub: '8.5 x 11' }
+];
+// m = the light. In the order they are printed. ('Folder Tab Label' = TAB_LABEL, which is defined further down.)
+const REPRINT_KINDS = [
+    { m: 'Folder Tab Label',    name: 'Folder tab label',        paper: 'label' },
+    { m: 'Labels',              name: 'Panel labels (stickers)', paper: 'label' },
+    { m: 'Casting Layout',      name: 'Casting layout',          paper: 'ledger' },
+    { m: 'Final Tracking',      name: 'Tracking sheet',          paper: 'ledger' },
+    { m: 'Batching Sheets',     name: 'Batch tickets',           paper: 'letter' },
+    { m: 'Final Optimizer HRS', name: 'Optimizer hours',         paper: 'letter' },
+    { m: 'Color Log',           name: 'Color log',               paper: 'letter' },
+    { m: 'Jig List',            name: 'Jig list',                paper: 'letter' }
+];
+let reprintEl = null, reprintTimer = null, reprintFor = null, reprintSeenAt = 0, reprintKnown = new Set();
+let reprintRunning = false, printSeq = 0, reprintSaid = '';
+/** A print box was opened and closed (printed or cancelled; a browser does not say which). */
+function printDone() { printSeq += 1; }
+/** A print that opens its own window writes its page here. During a "Print again" run that is a hidden frame: a
+ *  browser lets one click open one window, so the second print of a run would be blocked, and the run has to know
+ *  when the print box is closed. Outside a run: a new window, as always. */
+function openPrintWindow() {
+    if (!reprintRunning) return window.open('', '_blank');
+    document.getElementById('pp-reprint-frame')?.remove();
+    const iframe = document.createElement('iframe');
+    iframe.id = 'pp-reprint-frame';
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+    document.body.appendChild(iframe);
+    const w = iframe.contentWindow;
+    if (!w) return null;
+    const real = w.print.bind(w);
+    w.print = () => { try { real(); } finally { printDone(); } };
+    return w;
+}
+/** The job uses a batching page of its own (Jane Street): its tickets are printed on that page. */
+function reprintHandsOff(m) { return m === 'Jig List' || (m === 'Batching Sheets' && !!getSpecialBatching(currentProjectNumber)); }
+function reprintCastName(c) {
+    const ph = currentPhasesEnabled ? String(currentPhases.find(p => p.id === c.phase_id)?.phase_name || '').trim() : '';
+    return (ph ? ph + ' : ' : '') + 'Cast ' + (c.casting_number || '?');
+}
+/** Every printed paper of the job that is out of date: [{ id, m, kind, why, wait }] in casting order.
+ *  wait = it is made from the Casting Inventory and that is not final yet: not ticked to start with, and its own print
+ *  asks first, exactly as its button does (the print gate). */
+function reprintDue() {
+    if (!msOn() || !currentProjectNumber || formViewHidden()) return [];
+    const pn = String(currentProjectNumber), out = [];
+    const castDaysLate = Date.now() - reprintSeenAt > 10000;          // the weekly never answered: not held back for it
+    for (const c of currentCastings) {
+        if (String(c.project_number || '') !== pn) continue;
+        const day = castDayInfo(c).state;
+        if (day === 'done' || (day === 'loading' && !castDaysLate)) continue;   // already cast: its papers were used as printed
+        for (const k of REPRINT_KINDS) {
+            const r = msRow(c.id, k.m);
+            if (!r || r.status !== MS.ORANGE) continue;
+            const why = msNote(r);
+            if (!REPRINT_NOTE_RE.test(why)) continue;
+            out.push({ id: c.id, m: k.m, kind: k, why, wait: CI_DEPENDENT.includes(k.m) && !ciFinal(c.id) });
+        }
     }
-    const name = (c) => { const ph = currentPhasesEnabled ? currentPhases.find(p => p.id === c.phase_id)?.phase_name : ''; return `Cast ${escapeHtml(c.casting_number || '?')}${ph ? ` <span>(${escapeHtml(ph)})</span>` : ''}`; };
-    const html = `<div class="pp-opt-reprint-title">&#9888; REPRINT OPTIMIZER HOURS</div>
-        <div class="pp-opt-reprint-text">The hours changed after they were printed. The printed sheet is out of date for:</div>
-        <ul class="pp-opt-reprint-list">${list.map(c => `<li>${name(c)}</li>`).join('')}</ul>
-        <div class="pp-opt-reprint-actions"><button type="button" class="pp-opt-reprint-print" data-opt-reprint="print">Print again</button>
-            <button type="button" class="pp-opt-reprint-later" data-opt-reprint="later" title="Hide this box for now. It comes back when the job is opened again.">Later</button></div>`;
-    if (optReprintEl.dataset.html !== html) { optReprintEl.innerHTML = html; optReprintEl.dataset.html = html; }
-    optReprintEl.hidden = false;
+    return out;
+}
+function scheduleReprintFloat() { clearTimeout(reprintTimer); reprintTimer = setTimeout(updateReprintFloat, 30); }
+function updateReprintFloat() {
+    if (reprintFor !== currentProjectNumber) {
+        reprintFor = currentProjectNumber; reprintSeenAt = Date.now(); reprintKnown = new Set();
+        if (currentProjectNumber) setTimeout(scheduleReprintFloat, 10500);
+    }
+    const due = reprintDue();
+    if (!due.length) { if (reprintEl) reprintEl.hidden = true; reprintKnown = new Set(); syncFloatShift(); return; }
+    if (!reprintEl) {
+        reprintEl = document.createElement('div');
+        reprintEl.id = 'pp-reprint-float';
+        reprintEl.className = 'pp-opt-reprint-float pp-reprint-float';
+        reprintEl.setAttribute('role', 'button');
+        reprintEl.setAttribute('tabindex', '0');
+        reprintEl.title = 'Click to see why each one is out of date, and to print them again.';
+        document.body.appendChild(reprintEl);
+        reprintEl.addEventListener('click', () => openReprintModal());
+        reprintEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openReprintModal(); } });
+    }
+    const lines = REPRINT_KINDS.map(k => {
+        const mine = due.filter(x => x.m === k.m);
+        if (!mine.length) return '';
+        const names = mine.map(x => reprintCastName(currentCastings.find(c => c.id === x.id)));
+        const shown = names.slice(0, 4).join(', ') + (names.length > 4 ? ` + ${names.length - 4} more` : '');
+        return `<li>${escapeHtml(k.name)}<span>: ${escapeHtml(shown)}</span></li>`;
+    }).join('');
+    const html = `<div class="pp-opt-reprint-title">&#9888; PRINT AGAIN <span class="pp-reprint-count">${due.length}</span></div>
+        <div class="pp-opt-reprint-text">Printed, then changed. The printed ${due.length === 1 ? 'copy is' : 'copies are'} out of date:</div>
+        <ul class="pp-opt-reprint-list">${lines}</ul>
+        <div class="pp-reprint-more">Click to see why and print</div>`;
+    if (reprintEl.dataset.html !== html) { reprintEl.innerHTML = html; reprintEl.dataset.html = html; }
+    // something new on the list: the box pulses, so it is noticed
+    const keys = new Set(due.map(x => x.id + '|' + x.m));
+    if ([...keys].some(k => !reprintKnown.has(k))) { reprintEl.classList.remove('pp-reprint-new'); void reprintEl.offsetWidth; reprintEl.classList.add('pp-reprint-new'); }
+    reprintKnown = keys;
+    reprintEl.hidden = false;
     // under whatever already floats in the right column, never past the bottom of the window
     let top = msTopOffset() + 12;
-    for (const id of FLOAT_BOX_IDS) { const el = document.getElementById(id); if (el && el !== optReprintEl && !el.hidden) top = Math.max(top, el.getBoundingClientRect().bottom + 8); }
-    optReprintEl.style.top = Math.round(Math.max(headerBottom() + 8, Math.min(top, window.innerHeight - optReprintEl.offsetHeight - 16))) + 'px';
+    for (const id of FLOAT_BOX_IDS) { const el = document.getElementById(id); if (el && el !== reprintEl && !el.hidden) top = Math.max(top, el.getBoundingClientRect().bottom + 8); }
+    reprintEl.style.top = Math.round(Math.max(headerBottom() + 8, Math.min(top, window.innerHeight - reprintEl.offsetHeight - 16))) + 'px';
     syncFloatShift();
 }
-/** "Print again": the Optimizer Hours tab with the print box open on exactly the castings that are out of date. */
-async function openOptReprint(ids) {
-    if (currentTab !== 'optimizer') {
-        setActiveTab('optimizer');
-        if (currentTab !== 'optimizer') return;      // unaccepted inventory changes: that question comes first
-        await activateOptimizerTab();
+
+/** The pop-up: everything that is out of date, by the paper it prints on. One kind of paper at a time. */
+function openReprintModal() {
+    const due = reprintDue();
+    if (!due.length || reprintRunning) return;
+    document.getElementById('pp-reprint-modal')?.remove();
+    const el = document.createElement('div');
+    el.id = 'pp-reprint-modal';
+    el.className = 'pp-modal-backdrop pp-reprint-modal';
+    const key = (x) => x.id + '|' + x.m;
+    const paperOf = (p) => REPRINT_PAPERS.find(x => x.key === p);
+    const groups = REPRINT_PAPERS.map(p => ({ p, items: due.filter(x => x.kind.paper === p.key) })).filter(g => g.items.length);
+    const row = (x) => {
+        const c = currentCastings.find(k => k.id === x.id);
+        const tag = x.wait ? '<span class="pp-rp-tag pp-rp-tag-wait" title="It is made from the Casting Inventory, which is not marked ready yet: it may change again. Not ticked to start with. If you tick it, the print asks first, the same as its button.">Casting Inventory not ready yet</span>'
+            : '';
+        const own = reprintHandsOff(x.m) ? `<span class="pp-rp-tag" title="This one is printed on its own tab: Print ticked opens that tab for you.">opens the ${x.m === 'Jig List' ? 'Jig List' : 'Batch Tickets'} tab</span>` : '';
+        return `<label class="pp-rp-row">
+            <input type="checkbox" data-rp-item="${escapeAttr(key(x))}" data-rp-paper="${x.kind.paper}"${x.wait ? ' data-rp-wait' : ''}>
+            <span class="pp-rp-kind">${escapeHtml(x.kind.name)}</span>
+            <span class="pp-rp-cast">${escapeHtml(reprintCastName(c))}</span>
+            <span class="pp-rp-why">${escapeHtml(x.why)}${tag}${own}</span></label>`;
+    };
+    el.innerHTML = `<div class="pp-modal" role="dialog" aria-modal="true" aria-labelledby="pp-reprint-title">
+        <div class="pp-modal-header"><h2 id="pp-reprint-title">&#9888; Print again</h2><button type="button" class="pp-modal-close" data-rp-close aria-label="Close">&times;</button></div>
+        <div class="pp-modal-body">
+            <p class="pp-modal-hint">These were printed, then something on them changed, so the printed copies are out of date. Tick what you are printing now. <b>One kind of paper at a time:</b> the labels, the ledger sheets and the letter sheets go on different paper.</p>
+            <div class="pp-rp-warn" data-rp-warn hidden></div>
+            ${groups.map(g => `<section class="pp-rp-group" data-rp-group="${g.p.key}">
+                <label class="pp-rp-group-head"><input type="checkbox" data-rp-all="${g.p.key}"><b>${escapeHtml(g.p.name)}</b><span>${escapeHtml(g.p.sub)}</span></label>
+                ${g.items.map(row).join('')}</section>`).join('')}
+        </div>
+        <div class="pp-modal-actions pp-rp-actions">
+            <button type="button" class="pp-secondary-btn" data-rp-close>Cancel</button>
+            <button type="button" class="pp-primary-btn" data-rp-print disabled>Print ticked</button>
+        </div></div>`;
+    document.body.appendChild(el);
+    const boxes = () => [...el.querySelectorAll('input[data-rp-item]')];
+    const warn = el.querySelector('[data-rp-warn]');
+    const say = (text, strong) => { warn.hidden = !text; warn.innerHTML = text; warn.classList.toggle('pp-rp-warn-strong', !!strong); };
+    const refresh = () => {
+        const on = boxes().filter(b => b.checked);
+        const btn = el.querySelector('[data-rp-print]');
+        btn.disabled = !on.length;
+        btn.textContent = on.length ? `Print ticked (${on.length})` : 'Print ticked';
+        for (const g of groups) {
+            const mine = boxes().filter(b => b.dataset.rpPaper === g.p.key);
+            const all = el.querySelector(`input[data-rp-all="${g.p.key}"]`);
+            all.checked = mine.length > 0 && mine.every(b => b.checked);
+            all.indeterminate = !all.checked && mine.some(b => b.checked);
+            el.querySelector(`[data-rp-group="${g.p.key}"]`).classList.toggle('pp-rp-on', mine.some(b => b.checked));
+        }
+    };
+    /** Only one kind of paper stays ticked: the one just ticked. Says what was unticked, and why. */
+    const keepPaper = (paper) => {
+        const others = boxes().filter(b => b.checked && b.dataset.rpPaper !== paper);
+        if (!others.length) return;
+        const names = [...new Set(others.map(b => paperOf(b.dataset.rpPaper).name))];
+        others.forEach(b => { b.checked = false; });
+        say(`<b>&#9888; Different paper.</b> ${others.length} on <b>${escapeHtml(names.join(' and ').toLowerCase())}</b> ${others.length === 1 ? 'was' : 'were'} unticked: ${others.length === 1 ? 'it does' : 'they do'} not print on ${escapeHtml(paperOf(paper).name.toLowerCase())}. Print one kind of paper, change the paper or the printer, then open this box again for the rest.`, true);
+    };
+    el.addEventListener('change', (e) => {
+        const item = e.target.closest('input[data-rp-item]'), all = e.target.closest('input[data-rp-all]');
+        if (item && item.checked) keepPaper(item.dataset.rpPaper);
+        if (all) {
+            boxes().filter(b => b.dataset.rpPaper === all.dataset.rpAll).forEach(b => { b.checked = all.checked; });
+            if (all.checked) keepPaper(all.dataset.rpAll);
+        }
+        refresh();
+    });
+    const done = () => { el.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') done(); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('click', (e) => {
+        if (e.target === el || e.target.closest('[data-rp-close]')) { done(); return; }
+        if (!e.target.closest('[data-rp-print]')) return;
+        const picked = new Set(boxes().filter(b => b.checked).map(b => b.dataset.rpItem));
+        done();
+        reprintRun(reprintDue().filter(x => picked.has(key(x))));     // judged again: a light may have turned since the box was opened
+    });
+    // To start with: everything on the first kind of paper (not the ones whose Casting Inventory is not ready yet).
+    const first = groups.find(g => g.items.some(x => !x.wait)) || groups[0];
+    boxes().filter(b => b.dataset.rpPaper === first.p.key && !b.hasAttribute('data-rp-wait')).forEach(b => { b.checked = true; });
+    const rest = groups.filter(g => g !== first);
+    if (!boxes().some(b => b.checked)) say('<b>Nothing is ticked to start with:</b> the Casting Inventory of these castings is not marked ready yet, so they may change again. Tick what you want anyway' + (groups.length > 1 ? ', <b>one kind of paper at a time</b>' : '') + '; each print asks first.', false);
+    else if (rest.length) say(`<b>${groups.length} kinds of paper here.</b> Ticked to start with: <b>${escapeHtml(first.p.name.toLowerCase())}</b>. ${escapeHtml(rest.map(g => g.p.name).join(' and '))} ${rest.length === 1 ? 'is' : 'are'} left unticked because ${rest.length === 1 ? 'it prints' : 'they print'} on different paper: do ${rest.length === 1 ? 'it' : 'them'} after.`, false);
+    refresh();
+}
+
+const reprintPause = (ms) => new Promise(r => setTimeout(r, ms));
+/** Runs one print through its own code and waits until its print box has been opened and closed.
+ *  False when nothing was printed (it was refused, cancelled in one of its own questions, or had nothing to print). */
+async function reprintWatch(fn) {
+    const before = printSeq;
+    await fn();
+    for (let i = 0; i < 40 && printSeq === before; i++) await reprintPause(150);   // its page is written into a frame first: up to 6 s
+    return printSeq !== before;
+}
+async function reprintGoTab(tab, activate) {
+    if (currentTab !== tab) { setActiveTab(tab); if (currentTab !== tab) return false; }    // unaccepted inventory changes: that question comes first
+    await activate();
+    return currentTab === tab;
+}
+/** Print these one after another: [{ id, m }] from the pop-up, all on one kind of paper. */
+async function reprintRun(items) {
+    if (reprintRunning || !items.length) return;
+    const pn = currentProjectNumber, startTab = currentTab;
+    const cast = (id) => currentCastings.find(c => c.id === id);
+    const nameOf = (id) => reprintCastName(cast(id));
+    const steps = [], later = [];
+    if (new Set(items.map(x => x.kind.paper)).size > 1) return;      // never two kinds of paper in one run
+    for (const k of REPRINT_KINDS) {
+        const ids = items.filter(x => x.m === k.m).map(x => x.id).filter(id => cast(id));
+        if (!ids.length) continue;
+        const each = (run) => ids.forEach(id => steps.push({ label: `${k.name}, ${nameOf(id)}`, run: () => run(id) }));
+        const all = `${k.name}, ${ids.map(nameOf).join(', ')}`;
+        if (reprintHandsOff(k.m)) { later.push({ tab: k.m === 'Jig List' ? 'jig-list' : 'batch-tickets', label: all }); continue; }
+        switch (k.m) {
+            case 'Folder Tab Label': steps.push({ label: all, run: async () => { await refreshBatchColorLogs(); return reprintWatch(() => printFolderTabLabels(ids.map(cast))); } }); break;
+            case 'Labels': each((id) => reprintWatch(() => handlePrintStickers(id))); break;
+            case 'Final Tracking': each((id) => reprintWatch(() => handlePrintTracking(id))); break;
+            case 'Casting Layout': each(async (id) => {
+                if (!(await reprintGoTab('casting-layout', activateCastingLayoutTab))) return false;
+                if (clSelectedCastingId !== id) await clPickCasting(id);
+                return reprintWatch(() => printCastingLayout());
+            }); break;
+            case 'Batching Sheets': each(async (id) => {
+                if (!(await reprintGoTab('batch-tickets', activateBatchTicketsTab))) return false;
+                await ensureBatchTicketsLoaded();
+                return reprintWatch(() => handlePrintBatchTickets(id));
+            }); break;
+            case 'Final Optimizer HRS': steps.push({ label: all, run: async () => {
+                if (!(await reprintGoTab('optimizer', activateOptimizerTab))) return false;
+                await optFreshForPrint();
+                return reprintWatch(async () => handlePrintOptimizer(ids));
+            } }); break;
+            case 'Color Log': steps.push({ label: all, run: async () => {
+                if (!(await reprintGoTab('color-log', activateColorLogTab))) return false;
+                return reprintWatch(() => handlePrintColorLog(ids));
+            } }); break;
+        }
     }
-    openOptPrintModal(ids);
+    reprintRunning = true;
+    let done = 0, stopped = '';
+    try {
+        for (const st of steps) {
+            if (currentProjectNumber !== pn || formViewHidden()) { stopped = 'the job was closed'; break; }
+            showToast(`Printing ${done + 1} of ${steps.length}: ${st.label}`, 'info', 4000);
+            reprintSaid = '';
+            if (!(await st.run())) { stopped = st.label; break; }
+            done += 1;
+            await reprintPause(400);
+        }
+    } catch (err) {
+        logger.error('[reprint] the print run failed', err);
+        stopped = stopped || 'an error (' + (err?.message || err) + ')';
+    } finally {
+        reprintRunning = false;
+        setTimeout(() => document.getElementById('pp-reprint-frame')?.remove(), 60000);
+    }
+    if (currentProjectNumber !== pn || formViewHidden()) return;
+    const tabBtn = (tab) => document.querySelector(`.pp-tab-btn[data-tab="${tab}"]`);
+    if (stopped) {
+        showToast(`Stopped at: ${stopped}. It was not printed${reprintSaid ? ` (${reprintSaid.replace(/[.\s]+$/, '')})` : ''}, and nothing after it was sent to the printer${done ? ` (${done} before it ${done === 1 ? 'was' : 'were'})` : ''}. The Print again box still lists what is left.`, 'warning', 16000);
+    } else if (later.length) {
+        // printed on their own tab: open the first one, say which casting
+        if (currentTab !== later[0].tab) tabBtn(later[0].tab)?.click();
+        showToast(`${done ? `${done} sent to the printer. ` : ''}Still to print, from ${later.length > 1 ? 'their own tabs' : 'this tab'}: ${later.map(l => l.label).join('; ')}.`, 'warning', 16000);
+    } else {
+        if (currentTab !== startTab) tabBtn(startTab)?.click();
+        showToast(`${done} sent to the printer. A light turns green when its paper was printed; anything still listed in the Print again box was left out.`, 'success', 9000);
+    }
+    scheduleReprintFloat();
 }
 
 function renderOptColumns() {
@@ -7151,7 +7397,7 @@ function ciBoxHtml(castings) {
     }).join('');
 }
 function updateMsFloat() {
-    scheduleOptReprintFloat();
+    scheduleReprintFloat();
     const formView = document.getElementById('pp-form-view');
     const show = msOn() && !!currentProjectNumber && currentCastings.length > 0 && !!formView && !formView.hidden;
     let html = '';
@@ -7339,7 +7585,6 @@ async function shownPrintsCheck(pn) {
         for (const x of ask) { shownRecBy.set(x.key, got.get(x.key) || null); shownReadFor.set(x.key, stamps.get(x.key)); }
     }
     if (syncInFlight) return;
-    const turned = new Map();      // casting id -> what turned orange there
     for (const x of cands) {
         const r = msRow(x.id, x.m);
         if (!r || !r.stamped_at) continue;
@@ -7375,70 +7620,16 @@ async function shownPrintsCheck(pn) {
                 await setSettingRow(x.key, rec);                         // first: without it "put back" could never be recognised
             }
             if (!here() || syncInFlight) return;
-            await msSet(x.id, x.m, MS.ORANGE, { note });
-            if (!mine) { if (!turned.has(x.id)) turned.set(x.id, { what: new Set(), prints: [] }); const t = turned.get(x.id); parts.forEach(k => t.what.add(k)); t.prints.push(x.m === 'Labels' ? 'the labels' : 'the tracking sheet'); }
+            await msSet(x.id, x.m, MS.ORANGE, { note });     // the "Print again" box lists it with this reason
         }
         if (!here()) return;
-        if (syncInFlight) break;                                        // what turned so far is still told below
+        if (syncInFlight) break;
     }
-    if (turned.size) shownNoticeAdd(turned);
-    else updateShownNotice();          // a light that went back to green leaves the notice
+    scheduleReprintFloat();
 }
 
-// ---- "Labels / tracking sheet out of date": the notice stays on screen until it is dismissed (user, 2026-12-21:
-// the 14-second message was gone before it could be read). One line per casting; a casting whose lights are no longer
-// orange for this reason drops off by itself; leaving the job clears it.
-let shownNoticeEl = null, shownNoticeFor = null;
-const shownNoticeBy = new Map();   // casting id -> { what: Set<'n'|'c'|'d'>, prints: Set<'Labels'|'Final Tracking'> }
-function shownNoticeAdd(turned) {
-    if (shownNoticeFor !== currentProjectNumber) { shownNoticeBy.clear(); shownNoticeFor = currentProjectNumber; }
-    for (const [id, t] of turned) {
-        if (!shownNoticeBy.has(id)) shownNoticeBy.set(id, { what: new Set(), prints: new Set() });
-        const o = shownNoticeBy.get(id);
-        t.what.forEach(k => o.what.add(k));
-        t.prints.forEach(p => o.prints.add(p === 'the labels' ? 'Labels' : 'Final Tracking'));
-    }
-    updateShownNotice();
-}
-function updateShownNotice() {
-    if (formViewHidden() || shownNoticeFor !== currentProjectNumber) { shownNoticeBy.clear(); shownNoticeFor = null; }
-    for (const [id, o] of [...shownNoticeBy]) {
-        for (const m of [...o.prints]) { const r = msRow(id, m); if (!(r && r.status === MS.ORANGE && isShownNote(r.note))) o.prints.delete(m); }
-        if (!o.prints.size || !currentCastings.some(c => c.id === id)) shownNoticeBy.delete(id);
-    }
-    if (!shownNoticeBy.size) { if (shownNoticeEl) shownNoticeEl.hidden = true; syncFloatShift(); return; }
-    if (!shownNoticeEl) {
-        shownNoticeEl = document.createElement('div');
-        shownNoticeEl.id = 'pp-shown-float';
-        shownNoticeEl.className = 'pp-opt-reprint-float pp-shown-float';
-        shownNoticeEl.setAttribute('role', 'alert');
-        document.body.appendChild(shownNoticeEl);
-        shownNoticeEl.addEventListener('click', (e) => {
-            if (!e.target.closest('[data-shown-dismiss]')) return;
-            shownNoticeBy.clear(); updateShownNotice();
-        });
-    }
-    const order = currentCastings.filter(c => shownNoticeBy.has(c.id));
-    const line = (c) => {
-        const o = shownNoticeBy.get(c.id);
-        const prints = ['Labels', 'Final Tracking'].filter(m => o.prints.has(m)).map(m => m === 'Labels' ? 'labels' : 'tracking sheet').join(' + ');
-        const what = ['n', 'c', 'd'].filter(k => o.what.has(k)).map(k => SHOWN_WORDS[k].toLowerCase()).join(', ');
-        const ph = currentPhasesEnabled ? currentPhases.find(p => p.id === c.phase_id)?.phase_name : '';
-        return `<li>Cast ${escapeHtml(c.casting_number || '?')}${ph ? ` <span>(${escapeHtml(ph)})</span>` : ''}: ${escapeHtml(prints)}<span> — ${escapeHtml(what)} changed</span></li>`;
-    };
-    const html = `<div class="pp-opt-reprint-title">&#9888; PRINT AGAIN: LABELS / TRACKING SHEET</div>
-        <div class="pp-opt-reprint-text">What is on these changed after they were printed. The printed copies are out of date, and the lights are orange on the Releasability Board:</div>
-        <ul class="pp-opt-reprint-list">${order.map(line).join('')}</ul>
-        <div class="pp-opt-reprint-text pp-shown-float-how">Print them again from the Tracking tab. The light turns green by itself.</div>
-        <div class="pp-opt-reprint-actions"><button type="button" class="pp-opt-reprint-print" data-shown-dismiss title="Close this notice. The lights stay orange until the papers are printed again.">OK, got it</button></div>`;
-    if (shownNoticeEl.dataset.html !== html) { shownNoticeEl.innerHTML = html; shownNoticeEl.dataset.html = html; }
-    shownNoticeEl.hidden = false;
-    // under whatever already floats in the right column, never past the bottom of the window
-    let top = msTopOffset() + 12;
-    for (const id of FLOAT_BOX_IDS) { const el = document.getElementById(id); if (el && el !== shownNoticeEl && !el.hidden) top = Math.max(top, el.getBoundingClientRect().bottom + 8); }
-    shownNoticeEl.style.top = Math.round(Math.max(headerBottom() + 8, Math.min(top, window.innerHeight - shownNoticeEl.offsetHeight - 16))) + 'px';
-    syncFloatShift();
-}
+// (The Labels / tracking notice of the morning of 2026-12-21 is gone: the "Print again" box lists these with their reason
+// and stays until they are printed again.)
 
 /** Numbered pieces of a row: at least 1, except an extras-only row (quantity 0 with extras), which numbers none (2026-11-11). */
 function invQtyOf(inv) { const n = parseInt(inv.quantity, 10); return (n === 0 && (parseInt(inv.extras, 10) || 0) > 0) ? 0 : Math.max(1, n || 1); }
@@ -9104,6 +9295,18 @@ async function activateCastingLayoutTab() {
     renderCastingLayoutTab();
 }
 
+/** Show another casting on the Casting Layout tab (its box at the top, and the "Print again" run). */
+async function clPickCasting(id) {
+    clSelectedCastingId = id;
+    const sel = document.getElementById('pp-clay-casting'); if (sel && sel.value !== id) sel.value = id;
+    const fr = document.getElementById('pp-clay-fit-result'); if (fr) fr.textContent = '';
+    setCastingInUrl(clSelectedCastingId);
+    syncClaySideSelect();
+    await loadLayoutPositionsForSelected();
+    await loadCastDayContext();
+    renderCastingLayoutTab();
+}
+
 /** Load saved mold positions for the currently-selected casting. */
 async function loadLayoutPositionsForSelected() {
     try {
@@ -9474,7 +9677,7 @@ function printLayoutConditionNotice(castingId, cond) {
       <p class="note">The casting layout step for this casting is complete under the condition above. The forms are handled as the condition describes and are not arranged on the shop-floor tables, so there is no form layout drawing to issue. This notice goes in the job folder so the layout step is not mistaken for forgotten.</p>
       <div class="foot"><span>Casting Layout &middot; ${escapeHtml(job)}</span><span>Cast ${escapeHtml(cast)} &middot; special condition notice</span></div>
     </body></html>`;
-    const w = window.open('', '_blank');
+    const w = openPrintWindow();
     if (!w) { showToast('Pop-up blocked — allow pop-ups for printing', 'error'); return; }
     w.document.open();
     w.document.write(html.replace('</body>', '<script>window.addEventListener("load",()=>{setTimeout(()=>window.print(),200);});</script></body>'));
@@ -9519,7 +9722,7 @@ function printCastingLayoutNow() {
         pages = collect().map(svg => ({ svg, label: '' }));
     }
     if (!pages.length) { alert('No layout to print yet.'); return false; }
-    const w = window.open('', '_blank');
+    const w = openPrintWindow();
     if (!w) return;
     w.document.write(`<!DOCTYPE html>
 <html><head><title>Casting Layout</title>
@@ -10279,6 +10482,7 @@ function slug(s) {
 
 let toastTimer = null;
 function showToast(msg, kind = 'success', ms = 2500) {
+    if (reprintRunning && (kind === 'error' || kind === 'warning')) reprintSaid = String(msg || '');   // why a print of the "Print again" run refused
     const el = document.getElementById('pp-toast');
     el.textContent = msg;
     el.className = `pp-toast pp-toast-${kind}`;
@@ -12780,15 +12984,7 @@ function wireEvents() {
 
     // ----- Casting Layout: control wiring -----
     document.getElementById('pp-clay-fit-btn')?.addEventListener('click', checkFitment);
-    document.getElementById('pp-clay-casting')?.addEventListener('change', async (e) => {
-        clSelectedCastingId = e.target.value;
-        const fr = document.getElementById('pp-clay-fit-result'); if (fr) fr.textContent = '';
-        setCastingInUrl(clSelectedCastingId);
-        syncClaySideSelect();
-        await loadLayoutPositionsForSelected();
-        await loadCastDayContext();
-        renderCastingLayoutTab();
-    });
+    document.getElementById('pp-clay-casting')?.addEventListener('change', (e) => clPickCasting(e.target.value));
     document.getElementById('pp-clay-side')?.addEventListener('change', async (e) => {
         const side = ['A', 'B', 'AB'].includes(e.target.value) ? e.target.value : null;
         const casting = currentCastings.find(c => c.id === clSelectedCastingId);
@@ -17423,7 +17619,7 @@ function handlePrintTrackingNow(castingId, kit = null) {
             win.focus();
             msFlushPendingStamp();
             repairKitRecordPrint(castingId, kit);
-            win.print();
+            win.print(); printDone();
         } catch (err) {
             logger.error('[project-portal] print tracking failed:', err);
             showToast('Print failed', 'error');
@@ -17777,7 +17973,7 @@ async function handlePrintStickersNow(castingId) {
             win.addEventListener('afterprint', cleanup);
             win.focus();
             msFlushPendingStamp();
-            win.print();
+            win.print(); printDone();
         } catch (err) {
             logger.error('[project-portal] print stickers failed:', err);
             showToast('Print failed', 'error');
@@ -18073,7 +18269,7 @@ function handlePrintCoverPage() {
             win.addEventListener('afterprint', cleanup);
             win.focus();
             msFlushPendingStamp();
-            win.print();
+            win.print(); printDone();
         } catch (err) {
             logger.error('[project-portal] print cover failed:', err);
             showToast('Print failed', 'error');
@@ -18250,7 +18446,7 @@ function printHtmlInIframe(html, frameId, errLabel = 'print') {
             win.addEventListener('afterprint', cleanup);
             win.focus();
             msFlushPendingStamp();
-            win.print();
+            win.print(); printDone();
         } catch (err) {
             logger.error(`[project-portal] ${errLabel} failed:`, err);
             showToast('Print failed', 'error');
@@ -18424,7 +18620,7 @@ function handlePrintList() {
             win.addEventListener('afterprint', cleanup);
             win.focus();
             msFlushPendingStamp();
-            win.print();
+            win.print(); printDone();
         } catch (err) {
             logger.error('[project-portal] print list failed:', err);
             showToast('Print failed', 'error');
@@ -18764,7 +18960,7 @@ function printFolderTabLabels(castings) {
             win.addEventListener('afterprint', cleanup);
             win.focus();
             msFlushPendingStamp();
-            win.print();
+            win.print(); printDone();
         } catch (err) {
             logger.error('[project-portal] print folder labels failed:', err);
             showToast('Print failed', 'error');
@@ -19087,7 +19283,7 @@ async function handlePrintPackingList(crateId) {
             win.addEventListener('afterprint', cleanup);
             win.focus();
             msFlushPendingStamp();
-            win.print();
+            win.print(); printDone();
         } catch (err) {
             logger.error('[project-portal] print packing list failed:', err);
             showToast('Print failed', 'error');
@@ -19304,7 +19500,7 @@ function handlePrintOptimizer(castingIds) {
             win.addEventListener('afterprint', cleanup);
             win.focus();
             msFlushPendingStamp();
-            win.print();
+            win.print(); printDone();
         } catch (err) {
             logger.error('[project-portal] print optimizer failed:', err);
             showToast('Print failed', 'error');
@@ -19542,7 +19738,7 @@ function handlePrintBatchTicketsNow(castingId, days = null) {
 
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Batch Tickets — ${escapeHtml(projectName)} — Cast ${escapeHtml(casting.casting_number || '')}</title><style>${BATCH_PRINT_CSS}</style></head><body>${pages}<script>window.addEventListener('load',()=>{setTimeout(()=>window.print(),200);});<\/script></body></html>`;
 
-    const w = window.open('', '_blank');
+    const w = openPrintWindow();
     if (!w) {
         showToast('Pop-up blocked — allow pop-ups for printing', 'error');
         return;
@@ -19757,7 +19953,8 @@ function castingColorLogs(castingId) {
     }
     return out;
 }
-async function handlePrintColorLog() {
+/** onlyIds: print for exactly these castings, without the picker (the "Print again" run). */
+async function handlePrintColorLog(onlyIds = null) {
     if (!currentColorLog) {
         showToast('No color log to print', 'error');
         return;
@@ -19766,15 +19963,16 @@ async function handlePrintColorLog() {
     if (currentCastingInventoryLoadedFor !== currentProjectNumber) { try { await loadAllInventoryForCurrentProject(); } catch { /* ignore */ } }
     const projectNumber = currentProjectNumber || '';
     const projectName = document.getElementById('pp-f-project_name')?.value || '';
-    const scoped = getCastingsForActivePhase();
+    const scoped = Array.isArray(onlyIds) ? currentCastings.filter(c => onlyIds.includes(c.id)) : getCastingsForActivePhase();
     const withLogs = scoped.map(c => ({ c, logs: castingColorLogs(c.id) }));
     const anyColor = withLogs.some(x => x.logs.length);
+    if (Array.isArray(onlyIds) && !anyColor) { showToast('Color log not printed: no color is picked in the inventory of ' + (scoped.map(c => 'Cast ' + (c.casting_number || '?')).join(', ') || 'these castings') + '.', 'error', 8000); return; }
 
     // Pick the castings: each prints its own color log(s) as read from the Casting Inventory, one copy per casting
     // and color; the board's "Color Log" turns green for the printed castings.
     let pages = [], ids = [], copies = 0;
     if (anyColor) {
-        const picked = await openCastingPicker({
+        const picked = Array.isArray(onlyIds) ? onlyIds : await openCastingPicker({
             title: 'Print Color Log',
             hint: 'One color log prints per ticked casting (two for a two-color casting), taken from each casting\'s inventory. Those castings\' "Color Log" turns green on the Releasability Board.',
             rows: withLogs.map(x => ({ id: x.c.id, label: formatStickerCasting(x.c.casting_number), sub: x.logs.length ? x.logs.map(l => l.name || '(unnamed)').join(' + ') : 'no color in the inventory',
@@ -19799,7 +19997,7 @@ async function handlePrintColorLog() {
     const titleParts = ['Color Log', anyColor ? `${copies} ${copies === 1 ? 'copy' : 'copies'}` : (currentColorLog.name || ''), projectName || projectNumber].filter(Boolean).join(' — ');
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(titleParts)}</title><style>${COLOR_LOG_PRINT_CSS}</style></head><body>${pages.join('')}<script>window.addEventListener('load',()=>{setTimeout(()=>window.print(),200);});<\/script></body></html>`;
 
-    const w = window.open('', '_blank');
+    const w = openPrintWindow();
     if (!w) {
         showToast('Pop-up blocked — allow pop-ups for printing', 'error');
         return;
