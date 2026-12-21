@@ -5474,8 +5474,15 @@ function updateReprintFloat() {
     const lines = REPRINT_KINDS.map(k => {
         const mine = due.filter(x => x.m === k.m);
         if (!mine.length) return '';
-        const names = mine.map(x => reprintCastName(currentCastings.find(c => c.id === x.id)));
-        const shown = names.slice(0, 4).join(', ') + (names.length > 4 ? ` + ${names.length - 4} more` : '');
+        // "ByType : Cast T11, T12 · P1 : Cast 1A": the phase is said once
+        const byPhase = new Map();
+        for (const x of mine.slice(0, 6)) {
+            const c = currentCastings.find(k => k.id === x.id);
+            const ph = currentPhasesEnabled ? String(currentPhases.find(p => p.id === c.phase_id)?.phase_name || '').trim() : '';
+            if (!byPhase.has(ph)) byPhase.set(ph, []);
+            byPhase.get(ph).push(String(c.casting_number || '?'));
+        }
+        const shown = [...byPhase].map(([ph, nums]) => (ph ? ph + ' : ' : '') + 'Cast ' + nums.join(', ')).join(' \u00b7 ') + (mine.length > 6 ? ` + ${mine.length - 6} more` : '');
         return `<li>${escapeHtml(k.name)}<span>: ${escapeHtml(shown)}</span></li>`;
     }).join('');
     const html = `<div class="pp-opt-reprint-title">&#9888; PRINT AGAIN <span class="pp-reprint-count">${due.length}</span></div>
@@ -5505,7 +5512,9 @@ function openReprintModal() {
     el.className = 'pp-modal-backdrop pp-reprint-modal';
     const key = (x) => x.id + '|' + x.m;
     const paperOf = (p) => REPRINT_PAPERS.find(x => x.key === p);
-    const groups = REPRINT_PAPERS.map(p => ({ p, items: due.filter(x => x.kind.paper === p.key) })).filter(g => g.items.length);
+    // within a paper: by print (the order they are printed in), then by casting
+    const kindAt = (x) => REPRINT_KINDS.indexOf(x.kind);
+    const groups = REPRINT_PAPERS.map(p => ({ p, items: due.filter(x => x.kind.paper === p.key).sort((a, b) => kindAt(a) - kindAt(b)) })).filter(g => g.items.length);
     const row = (x) => {
         const c = currentCastings.find(k => k.id === x.id);
         const tag = x.wait ? '<span class="pp-rp-tag pp-rp-tag-wait" title="It is made from the Casting Inventory, which is not marked ready yet: it may change again. Not ticked to start with. If you tick it, the print asks first, the same as its button.">Casting Inventory not ready yet</span>'
@@ -18847,6 +18856,7 @@ async function openPrintLabelModal() {
                 </label>`;
         }).join('');
     }
+    if (allCb) { const rows = [...list.querySelectorAll('input[type="checkbox"]')]; allCb.checked = rows.length > 0 && rows.every(b => b.checked); }
     updatePrintLabelSubmitState();
     modal.hidden = false;
 }
