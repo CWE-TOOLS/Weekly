@@ -135,7 +135,7 @@ import { LAYOUT_FORMS_PREFIX, normLayoutForms, layoutFormsStore, baseIgnored, ba
 import { attachLayoutDrag } from './casting-layout-drag.js?v=20261210-11';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
-import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261221-2';
+import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261221-5';
 import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261221-4';
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
@@ -384,7 +384,7 @@ function updateInvFloat() {
             <button type="button" class="pp-inv-float-btn pp-inv-float-reject" data-inv-float="reject">Reject all</button>
             <button type="button" class="pp-bt-stale-link" data-inv-float="view">View changes</button>
         </div>`;
-    invFloatEl.style.top = Math.round(headerBottom() + 12) + 'px';
+    invFloatEl.style.top = Math.round(underReprint(headerBottom() + 12)) + 'px';
     invFloatEl.hidden = false;
     syncFloatShift();
 }
@@ -844,7 +844,7 @@ function setActiveTab(tab) {
     if (tab !== 'castings' && invEdits.size) invEdits.clear();   // leaving the Castings tab accepts every inventory edit
     if (tab !== 'castings') invSelected.clear();
     updateInvFloat();
-    if (tab !== 'casting-layout' && clZoomSide) { clZoomSide = null; applyClayZoom(); }
+    if (tab !== 'casting-layout' && clZoomSide) { clZoomSide = null; applyClayZoom(); placeReprintSoon(); }
     renderClayFloat();
     document.querySelectorAll('.pp-tab-btn').forEach(btn => {
         btn.classList.toggle('pp-tab-active', btn.dataset.tab === tab);
@@ -5459,7 +5459,7 @@ function updateReprintFloat() {
         if (currentProjectNumber) setTimeout(scheduleReprintFloat, 10500);
     }
     const due = reprintDue();
-    if (!due.length) { if (reprintEl) reprintEl.hidden = true; reprintKnown = new Set(); syncFloatShift(); return; }
+    if (!due.length) { if (reprintEl) reprintEl.hidden = true; reprintKnown = new Set(); placeReprintFloat(); syncFloatShift(); return; }
     if (!reprintEl) {
         reprintEl = document.createElement('div');
         reprintEl.id = 'pp-reprint-float';
@@ -5495,12 +5495,47 @@ function updateReprintFloat() {
     if ([...keys].some(k => !reprintKnown.has(k))) { reprintEl.classList.remove('pp-reprint-new'); void reprintEl.offsetWidth; reprintEl.classList.add('pp-reprint-new'); }
     reprintKnown = keys;
     reprintEl.hidden = false;
-    // under whatever already floats in the right column, never past the bottom of the window
-    let top = msTopOffset() + 12;
-    for (const id of FLOAT_BOX_IDS) { const el = document.getElementById(id); if (el && el !== reprintEl && !el.hidden) top = Math.max(top, el.getBoundingClientRect().bottom + 8); }
-    reprintEl.style.top = Math.round(Math.max(headerBottom() + 8, Math.min(top, window.innerHeight - reprintEl.offsetHeight - 16))) + 'px';
+    placeReprintFloat();
     syncFloatShift();
 }
+// The box is the TOP one of the right column (2026-12-21, user: "the floater doesn't vibe with other floaters ... make
+// the reprint floater be the top most": on the Jig List tab it sat behind the Castings and Print panels). Every other
+// floating box starts under it: each of them passes its own top through underReprint(), the Jig List panels too
+// (window.__ppMilestones.underReprint). When the boxes under it would run past the bottom of the window, this one
+// gets smaller first: without its sentence, then its title and button only.
+// While a Casting Layout table is zoomed the box stays behind the zoomed table and the others ignore it.
+const REPRINT_UNDER_IDS = [...FLOAT_BOX_IDS.filter(id => id !== 'pp-reprint-float'), 'pp-jig-casts-float', 'pp-jig-print-float'];
+let reprintRect = '', reprintPlaceRaf = 0;
+/** Where a floating box of the right column may start: under the Print again box when that one shows. */
+function underReprint(top) {
+    if (!reprintEl || reprintEl.hidden || clZoomSide) return top;
+    return Math.max(top, reprintEl.getBoundingClientRect().bottom + 8);
+}
+function reprintOthersPlace() {
+    updateStaleFloat(); updateCastsFloat(); updateSlumpFloat(); updateRulesFloat(); placeClayFloat();
+    if (invFloatEl && !invFloatEl.hidden) invFloatEl.style.top = Math.round(underReprint(headerBottom() + 12)) + 'px';
+    try { window.__ppJigFloats?.(); } catch { /* the Jig List tab was never opened */ }
+}
+function placeReprintFloat() {
+    const shown = !!reprintEl && !reprintEl.hidden;
+    if (shown) {
+        const top = Math.round(msTopOffset() + 12);
+        reprintEl.style.top = top + 'px';
+        reprintEl.style.zIndex = clZoomSide ? '54' : '';
+        let lo = Infinity, hi = -Infinity;
+        for (const id of REPRINT_UNDER_IDS) { const el = document.getElementById(id); if (el && !el.hidden) { const r = el.getBoundingClientRect(); lo = Math.min(lo, r.top); hi = Math.max(hi, r.bottom); } }
+        const need = hi > lo ? hi - lo + 8 : 0;                           // the room the boxes under it take
+        const over = () => top + reprintEl.offsetHeight + need > window.innerHeight - 8;
+        reprintEl.classList.remove('pp-reprint-tight', 'pp-reprint-compact');
+        if (over()) reprintEl.classList.add('pp-reprint-tight');
+        if (over()) reprintEl.classList.add('pp-reprint-compact');
+    }
+    const rect = shown && !clZoomSide ? reprintEl.style.top + '|' + reprintEl.offsetHeight : '';
+    if (rect !== reprintRect) { reprintRect = rect; reprintOthersPlace(); }     // it moved, grew, shrank or left: the others follow
+}
+function placeReprintSoon() { if (!reprintPlaceRaf) reprintPlaceRaf = requestAnimationFrame(() => { reprintPlaceRaf = 0; placeReprintFloat(); }); }
+document.addEventListener('scroll', placeReprintSoon, { passive: true, capture: true });
+window.addEventListener('resize', placeReprintSoon, { passive: true });
 
 /** The pop-up: everything that is out of date, by the paper it prints on. One kind of paper at a time. */
 function openReprintModal() {
@@ -7154,7 +7189,7 @@ async function printGate(castingIds, milestone) {
         hold.addEventListener('click', () => { if (armed) done(true); });   // a fresh click, so the print window is allowed to open
     });
 }
-window.__ppMilestones = { printGate, stampPrinted, markWorking, topOffset: msTopOffset, on: msOn, setJigCasting: (id) => { msJigCastingId = id; updateMsFloat(); } };
+window.__ppMilestones = { printGate, stampPrinted, markWorking, topOffset: msTopOffset, underReprint, on: msOn, setJigCasting: (id) => { msJigCastingId = id; updateMsFloat(); } };
 // Read-only hooks for checking the batch-ticket comparison from the console (nothing here saves).
 window.__ppBatchCheck = { reprint: btReprintCheck, reprintDays: btReprintDays, signature: btPlanSignature, banner: renderBatchStaleBanner, tickets: getBatchTicketList, inventory: getInventoryFor, castings: () => currentCastings, load: ensureBatchTicketsLoaded };
 
@@ -9218,7 +9253,7 @@ function renderClayFloat() {
 function placeClayFloat() {
     if (!clFloatEl || clFloatEl.hidden) return;
     const msBottom = (msFloatEl && !msFloatEl.hidden) ? msFloatEl.getBoundingClientRect().bottom : 0;
-    clFloatEl.style.top = Math.round(Math.max(headerBottom(), msBottom) + 12) + 'px';
+    clFloatEl.style.top = Math.round(underReprint(Math.max(headerBottom(), msBottom) + 12)) + 'px';
 }
 window.addEventListener('resize', placeClayFloat, { passive: true });
 
@@ -9469,6 +9504,7 @@ function bindClayZoom() {
     });
 }
 function applyClayZoom() {
+    placeReprintSoon();          // the Print again box goes behind a zoomed table, and comes back
     const card = document.getElementById('pp-clay-card');
     if (!card) return;
     for (const el of card.querySelectorAll('.pp-clay-card-side')) {
@@ -14715,7 +14751,7 @@ function updateRulesFloat() {
     const above = [slumpFloatEl, castsFloatEl, staleFloatEl].find(el => el && !el.hidden);
     updateBatchRulesFloat({
         show, rules: show ? btRules() : null, presets: currentBatchPresets,
-        top: above ? above.getBoundingClientRect().bottom + 8 : msTopOffset() + 12,
+        top: above ? above.getBoundingClientRect().bottom + 8 : underReprint(msTopOffset() + 12),
         onChange: handleBatchRulesChange
     });
     syncFloatShift();
@@ -14751,7 +14787,7 @@ function updateSlumpFloat() {
     }
     if (!typing) for (const input of slumpFloatEl.querySelectorAll('[data-slump-key]')) input.value = currentSlumpTargets[input.dataset.slumpKey];
     const above = [castsFloatEl, staleFloatEl].find(el => el && !el.hidden);
-    slumpFloatEl.style.top = Math.round(above ? above.getBoundingClientRect().bottom + 8 : msTopOffset() + 12) + 'px';
+    slumpFloatEl.style.top = Math.round(above ? above.getBoundingClientRect().bottom + 8 : underReprint(msTopOffset() + 12)) + 'px';
     slumpFloatEl.hidden = false;
     syncFloatShift();
 }
@@ -15195,7 +15231,7 @@ function updateCastsFloat() {
             `<button type="button" class="pp-bt-pill${c.active ? ' pp-bt-pill-active' : ''}" data-float-cast="${escapeAttr(c.id)}" data-source="${a.source}">${escapeHtml(String(c.number))}${c.date ? `<span class="pp-bt-pill-date">${escapeHtml(String(c.date))}</span>` : ''}</button>`).join('')}</div>${colorRow}`;
         castsFloatEl.dataset.key = key;
     }
-    const below = (staleFloatEl && !staleFloatEl.hidden) ? staleFloatEl.getBoundingClientRect().bottom + 8 : msTopOffset() + 12;
+    const below = (staleFloatEl && !staleFloatEl.hidden) ? staleFloatEl.getBoundingClientRect().bottom + 8 : underReprint(msTopOffset() + 12);
     castsFloatEl.style.top = Math.round(below) + 'px';
     castsFloatEl.hidden = false;
     syncFloatShift();
@@ -15263,7 +15299,7 @@ function updateStaleFloat() {
     const key = a.source + (a.fresh ? ':fresh' : '') + JSON.stringify(a.diffs) + JSON.stringify(a.info || null);
     if (staleFloatEl.dataset.key !== key) { staleFloatEl.innerHTML = staleFloatHtml(a.diffs, a.source, a.fresh, a.info); staleFloatEl.dataset.key = key; }
     staleFloatEl.classList.toggle('pp-bt-fresh', !!a.fresh);
-    staleFloatEl.style.top = Math.round(msTopOffset() + 12) + 'px';
+    staleFloatEl.style.top = Math.round(underReprint(msTopOffset() + 12)) + 'px';
     staleFloatEl.hidden = false;
     syncFloatShift();
 }

@@ -263,6 +263,8 @@ function jigPanelVisible(){
   return !!root && !root.closest('[hidden]') && root.offsetParent !== null;
 }
 function jigHeaderBottom(){ const o = window.__ppMilestones?.topOffset?.(); return typeof o === 'number' ? o : (document.querySelector('.pp-header')?.getBoundingClientRect().bottom || 0); }
+/* The portal's Print again box is the top one of the right column: these panels start under it (2026-12-21). */
+function jigUnder(top){ const f = window.__ppMilestones?.underReprint; return typeof f === 'function' ? f(top) : top; }
 function updateJigFloats(){
   const vis = jigPanelVisible() && !!S;
   const limit = jigHeaderBottom() + 4;
@@ -286,7 +288,7 @@ function updateJigFloats(){
         `<button type="button" class="pp-bt-pill${c.id === currentCastingId ? ' pp-bt-pill-active' : ''}" data-float-cast="${esc(c.id)}">${esc(c.casting_number || '')}${c.casting_date ? `<span class="pp-bt-pill-date">${esc(c.casting_date)}</span>` : ''}</button>`).join('')}</div>`;
       floatCastsEl.dataset.key = key;
     }
-    floatCastsEl.style.top = Math.round(jigHeaderBottom() + 12) + 'px';
+    floatCastsEl.style.top = Math.round(jigUnder(jigHeaderBottom() + 12)) + 'px';
     floatCastsEl.hidden = false;
   }
   const bar = document.getElementById('jig-topbar');
@@ -308,10 +310,11 @@ function updateJigFloats(){
       ({ jigs: printJigs, cut: printCutMaps, xsec: printXsec, all: printAll })[b.dataset.floatPrint]?.();
     });
   }
-  const below = (floatCastsEl && !floatCastsEl.hidden) ? floatCastsEl.getBoundingClientRect().bottom + 8 : jigHeaderBottom() + 12;
+  const below = (floatCastsEl && !floatCastsEl.hidden) ? floatCastsEl.getBoundingClientRect().bottom + 8 : jigUnder(jigHeaderBottom() + 12);
   floatPrintEl.style.top = Math.round(below) + 'px';
   floatPrintEl.hidden = false;
 }
+window.__ppJigFloats = updateJigFloats;
 window.addEventListener('scroll', updateJigFloats, { passive: true });
 document.addEventListener('scroll', updateJigFloats, { passive: true, capture: true });
 window.addEventListener('resize', updateJigFloats, { passive: true });
