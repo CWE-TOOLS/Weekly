@@ -349,7 +349,7 @@ function invReviewListHtml() {
 // ---- Floating "changes to review" box on the Castings tab: there as soon as a field is marked, stays
 // put while scrolling, so the marks can be accepted or rejected without leaving the tab.
 // ---- Room for a floating box (2026-11-06): while any right-side box shows, the page content moves left to clear it ----
-const FLOAT_BOX_IDS = ['pp-clay-float', 'pp-inv-float', 'pp-bt-stale-float', 'pp-bt-casts-float', 'pp-bt-slump-float', 'pp-btr-float', 'pp-opt-reprint-float'];
+const FLOAT_BOX_IDS = ['pp-clay-float', 'pp-inv-float', 'pp-bt-stale-float', 'pp-bt-casts-float', 'pp-bt-slump-float', 'pp-btr-float', 'pp-opt-reprint-float', 'pp-shown-float'];
 let floatShiftTimer = 0;
 function syncFloatShift() {
     const open = FLOAT_BOX_IDS.some(id => { const el = document.getElementById(id); return !!el && !el.hidden; });
@@ -1308,6 +1308,7 @@ async function loadAndRenderCastings() {
     await loadMilestones();
     renderCastings();
     optLightSoon(null, 1500);   // hours entered or changed since the lights were last looked at
+    shownPrintsSoon();          // labels / tracking sheets against what their print showed (2026-12-21)
     // Values the Cubic Calculator add-in (Fusion) put on the master list since the last look: the unlocked castings
     // that were blank or still held the old value take them now (2026-12-07). After the milestones: a changed volume
     // turns printed batch tickets orange by the usual rule.
@@ -5375,7 +5376,7 @@ let optReprintEl = null, optReprintTimer = null;
 const optReprintLater = new Map();   // castingId -> the change "Later" was pressed for (until the job is opened again)
 let optReprintLaterFor = null;
 function optReprintKey(castingId) { const r = msRow(castingId, OPT_LIGHT); return `${r?.updated_at || ''}|${optPrintMark(r)}`; }
-function scheduleOptReprintFloat() { clearTimeout(optReprintTimer); optReprintTimer = setTimeout(updateOptReprintFloat, 30); }
+function scheduleOptReprintFloat() { clearTimeout(optReprintTimer); optReprintTimer = setTimeout(() => { updateOptReprintFloat(); updateShownNotice(); }, 30); }
 function updateOptReprintFloat() {
     if (formViewHidden() || optReprintLaterFor !== currentProjectNumber) { optReprintLater.clear(); optReprintLaterFor = formViewHidden() ? null : currentProjectNumber; }
     const list = (msOn() && currentProjectNumber && !formViewHidden()) ? currentCastings.filter(c => optNeedsReprint(c.id)) : [];
@@ -7245,12 +7246,17 @@ function shownReset() {
     if (shownFor === currentProjectNumber) return;
     shownFor = currentProjectNumber; shownRecBy.clear(); shownReadFor.clear(); shownSeen.clear();
 }
-/** The panels of this casting are in memory (a casting without panels has no list of its own). */
-function shownPanelsKnown() { return currentCastingComponents.size > 0; }
+/** The panels of THIS casting are in memory. The list in memory can still be the job that was open before (it is only
+ *  replaced when the new job's panels arrive), and a read that failed leaves empty lists behind: neither is "no panels".
+ *  2026-12-21: a job opened right after another job was compared with an empty first look and went orange for nothing. */
+let shownPanelsFailed = false;
+function shownPanelsKnown(castingId) { return !shownPanelsFailed && currentCastingComponents.has(castingId); }
+/** A record with this panel part was taken with no panels at all. */
+const SHOWN_NO_PANELS = invHashShared('') + '-0';
 /** What one print shows of a casting, part by part (null = cannot tell right now). */
 function shownNow(castingId, m) {
     const out = { n: null, c: null, d: null };
-    if (shownPanelsKnown()) {
+    if (shownPanelsKnown(castingId)) {
         const comps = getComponentsFor(castingId);
         out.n = invHash(comps.map(c => String(c.panel_id || '')).sort().join('\n')) + '-' + comps.length;
         if (m === 'Labels') out.c = invHash(comps.map(c => String(c.type || '').trim() + '|' + (c.color_log_id ? 'id:' + c.color_log_id : String(c.color || '').trim())).sort().join('\n')) + '-' + comps.length;
@@ -7300,7 +7306,11 @@ function shownPrintsSoon() {
 }
 async function shownPrintsCheck(pn) {
     const here = () => currentProjectNumber === pn;
-    if (!here() || !shownPanelsKnown()) return;
+    if (!here() || !currentCastings.some(c => shownPanelsKnown(c.id))) return;
+    // Never while the panels are being rebuilt from the inventory: the lights can already be back to green while the
+    // panels in memory are still the old ones (seen 2026-12-21: a casting flickered orange for a second). The rebuild
+    // asks for this check again the moment it is done.
+    if (syncInFlight) return;
     shownReset();
     shownSeenSnap();
     const cands = [];
@@ -7321,6 +7331,7 @@ async function shownPrintsCheck(pn) {
         if (!here()) return;
         for (const x of ask) { shownRecBy.set(x.key, got.get(x.key) || null); shownReadFor.set(x.key, stamps.get(x.key)); }
     }
+    if (syncInFlight) return;
     const turned = new Map();      // casting id -> what turned orange there
     for (const x of cands) {
         const r = msRow(x.id, x.m);
@@ -7330,6 +7341,16 @@ async function shownPrintsCheck(pn) {
         let rec = shownRecFor(x.key, r.stamped_at);
         if (!rec && mine) continue;                                    // its record is gone: only a reprint clears it
         const now = shownNow(x.id, x.m);
+        if (now.n === null) continue;                                  // this casting's panels are not in memory: cannot tell
+        if (rec && rec.n === SHOWN_NO_PANELS && now.n !== SHOWN_NO_PANELS) {
+            // The false alarm of 2026-12-21 (see shownPanelsKnown): the record says "no panels" for a casting that has
+            // them. It is replaced by the panels as they stand (the description part was read from the right job and is
+            // kept); a light this record turned orange goes back to green just below.
+            rec = { stamp: r.stamped_at, n: now.n, c: now.c, d: typeof rec.d === 'string' ? rec.d : now.d };
+            shownRecBy.set(x.key, rec);
+            await setSettingRow(x.key, rec);
+            if (!here() || syncInFlight) return;
+        }
         const first = !rec;
         if (!rec) rec = { stamp: r.stamped_at, n: shownSeen.get(x.key + '|n') ?? null, c: shownSeen.get(x.key + '|c') ?? null, d: shownSeen.get(x.key + '|d') ?? null };
         const parts = ['n', 'c', 'd'].filter(k => typeof rec[k] === 'string' && now[k] !== null && rec[k] !== now[k]);
@@ -7342,20 +7363,74 @@ async function shownPrintsCheck(pn) {
             const note = shownNote(parts);
             if (mine && r.note === note) continue;
             if (first) {
-                if (typeof rec.n !== 'string') continue;                 // nothing was seen before it changed: cannot tell
+                if (typeof rec.n !== 'string' || rec.n === SHOWN_NO_PANELS) continue;   // nothing was seen before it changed (no print shows zero panels): cannot tell
                 shownRecBy.set(x.key, rec);
                 await setSettingRow(x.key, rec);                         // first: without it "put back" could never be recognised
             }
-            if (!here()) return;
+            if (!here() || syncInFlight) return;
             await msSet(x.id, x.m, MS.ORANGE, { note });
             if (!mine) { if (!turned.has(x.id)) turned.set(x.id, { what: new Set(), prints: [] }); const t = turned.get(x.id); parts.forEach(k => t.what.add(k)); t.prints.push(x.m === 'Labels' ? 'the labels' : 'the tracking sheet'); }
         }
         if (!here()) return;
+        if (syncInFlight) break;                                        // what turned so far is still told below
     }
-    if (turned.size) {
-        const lines = [...turned.entries()].map(([id, t]) => `${msCastName(id)}: ${shownNote([...t.what]).replace(/ changed after.*$/, '').toLowerCase()} changed after ${t.prints.join(' and ')} ${t.prints.length > 1 || t.prints[0] === 'the labels' ? 'were' : 'was'} printed`);
-        showToast(`${lines.join('; ')}. Print ${turned.size > 1 || [...turned.values()][0].prints.length > 1 || [...turned.values()][0].prints[0] === 'the labels' ? 'them' : 'it'} again (orange on the Releasability Board).`, 'warning', 14000);
+    if (turned.size) shownNoticeAdd(turned);
+    else updateShownNotice();          // a light that went back to green leaves the notice
+}
+
+// ---- "Labels / tracking sheet out of date": the notice stays on screen until it is dismissed (user, 2026-12-21:
+// the 14-second message was gone before it could be read). One line per casting; a casting whose lights are no longer
+// orange for this reason drops off by itself; leaving the job clears it.
+let shownNoticeEl = null, shownNoticeFor = null;
+const shownNoticeBy = new Map();   // casting id -> { what: Set<'n'|'c'|'d'>, prints: Set<'Labels'|'Final Tracking'> }
+function shownNoticeAdd(turned) {
+    if (shownNoticeFor !== currentProjectNumber) { shownNoticeBy.clear(); shownNoticeFor = currentProjectNumber; }
+    for (const [id, t] of turned) {
+        if (!shownNoticeBy.has(id)) shownNoticeBy.set(id, { what: new Set(), prints: new Set() });
+        const o = shownNoticeBy.get(id);
+        t.what.forEach(k => o.what.add(k));
+        t.prints.forEach(p => o.prints.add(p === 'the labels' ? 'Labels' : 'Final Tracking'));
     }
+    updateShownNotice();
+}
+function updateShownNotice() {
+    if (formViewHidden() || shownNoticeFor !== currentProjectNumber) { shownNoticeBy.clear(); shownNoticeFor = null; }
+    for (const [id, o] of [...shownNoticeBy]) {
+        for (const m of [...o.prints]) { const r = msRow(id, m); if (!(r && r.status === MS.ORANGE && isShownNote(r.note))) o.prints.delete(m); }
+        if (!o.prints.size || !currentCastings.some(c => c.id === id)) shownNoticeBy.delete(id);
+    }
+    if (!shownNoticeBy.size) { if (shownNoticeEl) shownNoticeEl.hidden = true; syncFloatShift(); return; }
+    if (!shownNoticeEl) {
+        shownNoticeEl = document.createElement('div');
+        shownNoticeEl.id = 'pp-shown-float';
+        shownNoticeEl.className = 'pp-opt-reprint-float pp-shown-float';
+        shownNoticeEl.setAttribute('role', 'alert');
+        document.body.appendChild(shownNoticeEl);
+        shownNoticeEl.addEventListener('click', (e) => {
+            if (!e.target.closest('[data-shown-dismiss]')) return;
+            shownNoticeBy.clear(); updateShownNotice();
+        });
+    }
+    const order = currentCastings.filter(c => shownNoticeBy.has(c.id));
+    const line = (c) => {
+        const o = shownNoticeBy.get(c.id);
+        const prints = ['Labels', 'Final Tracking'].filter(m => o.prints.has(m)).map(m => m === 'Labels' ? 'labels' : 'tracking sheet').join(' + ');
+        const what = ['n', 'c', 'd'].filter(k => o.what.has(k)).map(k => SHOWN_WORDS[k].toLowerCase()).join(', ');
+        const ph = currentPhasesEnabled ? currentPhases.find(p => p.id === c.phase_id)?.phase_name : '';
+        return `<li>Cast ${escapeHtml(c.casting_number || '?')}${ph ? ` <span>(${escapeHtml(ph)})</span>` : ''}: ${escapeHtml(prints)}<span> — ${escapeHtml(what)} changed</span></li>`;
+    };
+    const html = `<div class="pp-opt-reprint-title">&#9888; PRINT AGAIN: LABELS / TRACKING SHEET</div>
+        <div class="pp-opt-reprint-text">What is on these changed after they were printed. The printed copies are out of date, and the lights are orange on the Releasability Board:</div>
+        <ul class="pp-opt-reprint-list">${order.map(line).join('')}</ul>
+        <div class="pp-opt-reprint-text pp-shown-float-how">Print them again from the Tracking tab. The light turns green by itself.</div>
+        <div class="pp-opt-reprint-actions"><button type="button" class="pp-opt-reprint-print" data-shown-dismiss title="Close this notice. The lights stay orange until the papers are printed again.">OK, got it</button></div>`;
+    if (shownNoticeEl.dataset.html !== html) { shownNoticeEl.innerHTML = html; shownNoticeEl.dataset.html = html; }
+    shownNoticeEl.hidden = false;
+    // under whatever already floats in the right column, never past the bottom of the window
+    let top = msTopOffset() + 12;
+    for (const id of FLOAT_BOX_IDS) { const el = document.getElementById(id); if (el && el !== shownNoticeEl && !el.hidden) top = Math.max(top, el.getBoundingClientRect().bottom + 8); }
+    shownNoticeEl.style.top = Math.round(Math.max(headerBottom() + 8, Math.min(top, window.innerHeight - shownNoticeEl.offsetHeight - 16))) + 'px';
+    syncFloatShift();
 }
 
 /** Numbered pieces of a row: at least 1, except an extras-only row (quantity 0 with extras), which numbers none (2026-11-11). */
@@ -7811,9 +7886,11 @@ async function loadAllComponentsForCurrentProject() {
     const ids = currentCastings.map(c => c.id);
     try {
         currentCastingComponents = await loadAllComponentsForProject(ids);
+        shownPanelsFailed = false;
         shownSeenSnap();
     } catch (err) {
         logger.error('[project-portal] loadAllComponentsForProject failed:', err);
+        shownPanelsFailed = true;      // the empty lists below are not the panels: nothing is compared with them
         currentCastingComponents = new Map();
         for (const id of ids) currentCastingComponents.set(id, []);
     }
@@ -10051,6 +10128,7 @@ async function syncTrackingFromInventory(opts = {}) {
         } while (syncPending);
     } finally {
         syncInFlight = false;
+        shownPrintsSoon();   // labels / tracking sheets against what their print showed (2026-12-21), once the panels are settled
     }
 }
 
@@ -10138,7 +10216,6 @@ async function runTrackingSync(opts = {}) {
 
     toastTrackingMismatch();
     if (currentTab === 'tracking') renderTracking();
-    shownPrintsSoon();   // labels / tracking sheets printed with other panel numbers, colours or descriptions go orange (2026-12-21)
 }
 
 /** Copy the fields that never renumber anything (sizes, colour, sealer) from the expected rows onto the live rows, by physical place. */

@@ -4573,6 +4573,9 @@ body.pp-printing .pp-tab-panel[data-panel="color-log"] { display: none !importan
 .pp-opt-reprint-later, .pp-opt-reprint-later:focus { background: #fff; color: #7c2d12; border: 1px solid #fdba74; }
 .pp-opt-reprint-later:hover { background: #ffedd5; color: #7c2d12; }
 @media print { .pp-opt-reprint-float { display: none !important; } }
+/* Labels / tracking sheet out of date (2026-12-21): the same box, stays until "OK, got it" */
+.pp-shown-float .pp-opt-reprint-list li { margin: 2px 0; }
+.pp-shown-float .pp-shown-float-how { font-weight: 500; }
 /* Releasability Approvals tab */
 /* Releasability approvals box on the Casting Inventory tab (2026-11-19): folded = the column heads only */
 .pp-appr-card { margin: 14px 0 0; background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #0f172a; border-radius: 8px; padding: 10px 12px; }
