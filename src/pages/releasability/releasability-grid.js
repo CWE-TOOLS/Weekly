@@ -10,7 +10,7 @@
 import { getMonday, getWeekMonth, getWeekOfMonth } from '../../utils/date-utils.js';
 import { TRACKING_ITEMS, TRACKING_ITEM_LABELS, TRACKING_ITEM_ABBREVIATIONS, STATUS, STATUS_DISPLAY, FOLDABLE_ITEMS, FOLD_TOGETHER, defaultStatusOf } from '../../config/releasability-config.js?v=20261217-2';
 import { isWeekCollapsed } from './releasability-state.js';
-import { AUTO_MILESTONES, NEVER_CLICKED_MILESTONES, PORTAL_MANUAL_MILESTONES, BOARD_TAG_OVERRIDE, MS_TO_BOARD, milestonesApply, MILESTONE_HOW } from '../../config/milestones-config.js?v=20261217-7';
+import { AUTO_MILESTONES, NEVER_CLICKED_MILESTONES, PORTAL_MANUAL_MILESTONES, BOARD_TAG_OVERRIDE, MS_TO_BOARD, milestonesApply, MILESTONE_HOW } from '../../config/milestones-config.js?v=20261221-1';
 
 // Portal-driven milestones (2026-10-15): "<project#>#<CAST#>" and "<project#>#<CAST#>@<phaseId>" -> Map(milestone -> row)
 let milestoneLookup = new Map();

@@ -40,7 +40,7 @@ import {
     upsertOne as upsertTaskDescription,
     isStagingTaskHoursMigrationPending,
     deleteOne as deleteTaskDescription
-} from '../../services/task-descriptions-service.js?v=20261217-7';
+} from '../../services/task-descriptions-service.js?v=20261221-1';
 import {
     loadAllComponentsForProject,
     createComponentsBulk,
@@ -136,13 +136,13 @@ import { attachLayoutDrag } from './casting-layout-drag.js?v=20261210-11';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261210-11';
-import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261217-7';
+import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261221-1';
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
 import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
 import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows, invTypeColourFingerprintRows, printRebase, invMarkMatches, marksUpgraded } from '../../services/inventory-marks.js?v=20261210-10';
 import { recordShopNeed, WB_NEED_PREFIX } from '../../utils/week-batch-track.js?v=20261210-1';
-import { loadMilestonesForProject, saveMilestone, loadHandSetGreens, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js?v=20261217-7';
+import { loadMilestonesForProject, saveMilestone, loadHandSetGreens, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js?v=20261221-1';
 import { loadJigListsForProject as loadJigListsForScrim, scrimForInventory, scrimForCastings } from '../../services/jig-list-service.js?v=20261124-2';
 import { loadReadyFlags, setReadyFlag, loadSettingRows, setSettingRow, loadScheduleForCastings, OPT_SCHEDULER_PREFIX } from '../../services/schedule-service.js?v=20261120-1';
 import { tasksForDepartment, teamOfDepartment, taskForPhase, taskLabel, STAGING_NAME_OF_TEAM, REVENUE_PER_HOUR } from '../../config/scheduler-config.js?v=20261208-9';
@@ -6152,7 +6152,9 @@ function stampPrinted(castingIds, milestone) {
         // The Optimizer Hours print remembers the hours and tasks on the sheet (2026-12-17); a casting without hours stays red.
         const hoursNow = milestone === OPT_LIGHT ? optSheetNow(id) : null;
         if (hoursNow && !(hoursNow.total > 0)) continue;
-        msSet(id, milestone, final ? MS.GREEN : MS.ORANGE, { note: final ? (hoursNow ? withInvMark('', 'oh=' + hoursNow.sig) : colourNote) : withInvMark(EARLY_PRINT_NOTE, invEarlyMarks(id, milestone)), stamp: true });
+        const stamped = msSet(id, milestone, final ? MS.GREEN : MS.ORANGE, { note: final ? (hoursNow ? withInvMark('', 'oh=' + hoursNow.sig) : colourNote) : withInvMark(EARLY_PRINT_NOTE, invEarlyMarks(id, milestone)), stamp: true });
+        // Labels and the tracking sheet remember the panel numbers (and the labels their colours and descriptions) they showed (2026-12-21).
+        if (SHOWN_PRINTS.includes(milestone)) stamped.then(row => shownPrintRecord(id, milestone, row)).catch(() => { /* msSet reports its own failures */ });
         if (final && CI_DEPENDENT.includes(milestone)) invRebaseAfterPrint(id, milestone);
     }
 }
@@ -6340,6 +6342,7 @@ function invColourSnap() {
     if (invColourSeenFor !== currentProjectNumber) { invColourSeen.clear(); invColourSeenFor = currentProjectNumber; }
     for (const id of currentCastingInventory.keys()) if (!invColourSeen.has(id)) invColourSeen.set(id, invColourSet(id));
     clRecipeSnap();
+    shownSeenSnap();
 }
 const COLOR_CHANGED_NOTE = 'Color changed after the color log was printed — print the color log again';
 function colourLogMark(r) {
@@ -6688,6 +6691,7 @@ async function ciAdvanceNow(castingId) {
     invEdits.clear();
     ciBatchReprintReport(castingId, reprint);
     ciEarlyPrintsReport(castingId, early);
+    shownPrintsSoon();   // an early print that has just turned green is still compared with the panels it showed
     // one message for both: a second toast would replace the first
     if (sameSheets.length) showToast(`${msCastName(castingId)}: ${sameSheets.map(m => SIZE_JUDGE_WORDS[m]).join(' and ')} ${sameSheets.length === 1 ? 'comes' : 'come'} out the same — no need to print ${sameSheets.length === 1 ? 'it' : 'them'} again.`, 'success', 10000);
     renderCastings();
@@ -7204,6 +7208,156 @@ function updateMsFloat() {
     if (panel.style.paddingTop !== want) panel.style.paddingTop = want;
 }
 
+// ---- Labels and Final Tracking follow what the paper shows (2026-12-21) ----
+// user: "i had a few jobs that have [Labels] as green, but they're not in the folder ... double check that everything on
+// the code side looks sound". Three holes: the folder label (Project Info > Print Label) turned the Labels light on
+// (it no longer touches it, handlePrintLabelConfirm); and two things a label shows were watched by nobody:
+//   - PANEL NUMBERS run through all castings of the job per type (expectedPanelsFor), so a count changed in one casting
+//     renumbers the panels of the castings after it. Only the edited casting went orange (msInventoryChanged).
+//   - the COLOUR and the type DESCRIPTION are on every panel label; the [inv:l=...] mark only knows type / quantity / extras.
+// Each print remembers what it showed, in plant_schedule_settings:
+//   shown_printed:<castingId>:<l|t> = { stamp, n, c, d }
+//     stamp  the print it belongs to (the light's stamped_at): printed again since = the record is old and ignored
+//     n      the panel numbers          c  the colour of the panels of each type (Labels)
+//     d      the description of each type (Labels)
+// After every tracking sync (which follows every inventory save, for ALL castings of the job) the panels as they stand
+// are compared with it: different -> orange ("Panel numbers changed after this was printed - print it again"), put back
+// -> green again. A print from before this existed has no record: it is compared with what this browser first loaded
+// (the opt light and the colour log do the same), and that is written down the moment it turns orange.
+// A light that is orange for another reason is left to the rule that turned it. A casting already cast is left alone.
+const SHOWN_PRINTED_PREFIX = (typeof window !== 'undefined' && window.__SHOWN_PRINTED_PREFIX) || 'shown_printed:';
+const SHOWN_PRINTS = ['Labels', 'Final Tracking'];
+const SHOWN_WORDS = { n: 'Panel numbers', c: 'Color', d: 'Description' };
+const SHOWN_NOTE_RE = /^(panel numbers|color|description)((, | and )(panel numbers|color|description))* changed after this was printed — print it again$/i;
+const shownRecBy = new Map();      // settings key -> the record as last read (null = read, none there)
+const shownReadFor = new Map();    // settings key -> the light's stamp the record was last read for
+const shownSeen = new Map();       // settings key + '|' + part -> the value this browser first loaded
+let shownFor = null;
+let shownChecking = false, shownAgain = false;
+function shownKey(castingId, m) { return SHOWN_PRINTED_PREFIX + castingId + ':' + INV_MARK_KEYS[m]; }
+function shownNote(parts) {
+    const w = parts.map(k => SHOWN_WORDS[k]);
+    const text = w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1] : w[0];
+    return text.charAt(0) + text.slice(1).toLowerCase() + ' changed after this was printed — print it again';
+}
+function isShownNote(note) { return SHOWN_NOTE_RE.test(String(note || '')); }
+function shownReset() {
+    if (shownFor === currentProjectNumber) return;
+    shownFor = currentProjectNumber; shownRecBy.clear(); shownReadFor.clear(); shownSeen.clear();
+}
+/** The panels of this casting are in memory (a casting without panels has no list of its own). */
+function shownPanelsKnown() { return currentCastingComponents.size > 0; }
+/** What one print shows of a casting, part by part (null = cannot tell right now). */
+function shownNow(castingId, m) {
+    const out = { n: null, c: null, d: null };
+    if (shownPanelsKnown()) {
+        const comps = getComponentsFor(castingId);
+        out.n = invHash(comps.map(c => String(c.panel_id || '')).sort().join('\n')) + '-' + comps.length;
+        if (m === 'Labels') out.c = invHash(comps.map(c => String(c.type || '').trim() + '|' + (c.color_log_id ? 'id:' + c.color_log_id : String(c.color || '').trim())).sort().join('\n')) + '-' + comps.length;
+    }
+    if (m === 'Labels' && currentCastingInventoryLoadedFor === currentProjectNumber) {
+        const key = (v) => String(v == null ? '' : v).trim();
+        const list = [...new Set(getInventoryFor(castingId).filter(r => key(r.type) && key(r.description)).map(r => key(r.type).toLowerCase() + '|' + key(r.description)))].sort();
+        out.d = invHash(list.join('\n')) + '-' + list.length;
+    }
+    return out;
+}
+/** Remember what this browser first loaded, part by part (each part as soon as its data is there; never overwritten). */
+function shownSeenSnap() {
+    if (!currentProjectNumber || !msOn()) return;
+    shownReset();
+    for (const c of currentCastings) for (const m of SHOWN_PRINTS) {
+        const now = shownNow(c.id, m), key = shownKey(c.id, m);
+        for (const part of ['n', 'c', 'd']) if (now[part] !== null && !shownSeen.has(key + '|' + part)) shownSeen.set(key + '|' + part, now[part]);
+    }
+}
+/** A print has just been stamped: this is what it showed. */
+function shownPrintRecord(castingId, m, row) {
+    if (!row || !row.stamped_at || !SHOWN_PRINTS.includes(m)) return;
+    shownReset();
+    const now = shownNow(castingId, m), key = shownKey(castingId, m);
+    if (now.n === null) return;                        // the panels are not in memory: nothing honest to write down
+    const rec = { stamp: row.stamped_at, n: now.n, c: now.c, d: now.d };
+    shownRecBy.set(key, rec); shownReadFor.set(key, row.stamped_at);
+    for (const part of ['n', 'c', 'd']) if (now[part] !== null) shownSeen.set(key + '|' + part, now[part]);
+    setSettingRow(key, rec).catch(err => logger.warn('[milestones] what the print showed was not saved:', err));
+}
+function shownRecFor(key, stamp) {
+    const rec = shownRecBy.get(key);
+    return rec && typeof rec === 'object' && typeof rec.n === 'string' && Date.parse(rec.stamp || '') === Date.parse(stamp || '') ? rec : null;
+}
+/** Never awaited by its callers, never throws; one run at a time (a call during a run makes one more run). */
+function shownPrintsSoon() {
+    if (!msOn() || !currentProjectNumber) return;
+    if (shownChecking) { shownAgain = true; return; }
+    shownChecking = true;
+    const pn = currentProjectNumber;
+    (async () => {
+        try { do { shownAgain = false; await shownPrintsCheck(pn); } while (shownAgain && currentProjectNumber === pn); }
+        catch (err) { logger.error('[milestones] labels / tracking: the printed lights could not be checked', err); }
+        finally { shownChecking = false; }
+    })();
+}
+async function shownPrintsCheck(pn) {
+    const here = () => currentProjectNumber === pn;
+    if (!here() || !shownPanelsKnown()) return;
+    shownReset();
+    shownSeenSnap();
+    const cands = [];
+    for (const c of currentCastings) {
+        if (castDayInfo(c).state === 'done') continue;                 // already cast: its papers were used as printed
+        for (const m of SHOWN_PRINTS) {
+            const r = msRow(c.id, m);
+            if (!r || !r.stamped_at) continue;
+            const mine = r.status === MS.ORANGE && isShownNote(r.note);
+            if (r.status === MS.GREEN || mine) cands.push({ id: c.id, m, key: shownKey(c.id, m), mine });
+        }
+    }
+    if (!cands.length) return;
+    const ask = cands.filter(x => { const stamp = msRow(x.id, x.m)?.stamped_at; return !shownRecFor(x.key, stamp) && shownReadFor.get(x.key) !== stamp; });
+    if (ask.length) {
+        const stamps = new Map(ask.map(x => [x.key, msRow(x.id, x.m)?.stamped_at]));
+        const got = await loadSettingRows(ask.map(x => x.key), { strict: true });
+        if (!here()) return;
+        for (const x of ask) { shownRecBy.set(x.key, got.get(x.key) || null); shownReadFor.set(x.key, stamps.get(x.key)); }
+    }
+    const turned = new Map();      // casting id -> what turned orange there
+    for (const x of cands) {
+        const r = msRow(x.id, x.m);
+        if (!r || !r.stamped_at) continue;
+        const mine = r.status === MS.ORANGE && isShownNote(r.note);
+        if (r.status !== MS.GREEN && !mine) continue;                   // it moved while the records were read
+        let rec = shownRecFor(x.key, r.stamped_at);
+        if (!rec && mine) continue;                                    // its record is gone: only a reprint clears it
+        const now = shownNow(x.id, x.m);
+        const first = !rec;
+        if (!rec) rec = { stamp: r.stamped_at, n: shownSeen.get(x.key + '|n') ?? null, c: shownSeen.get(x.key + '|c') ?? null, d: shownSeen.get(x.key + '|d') ?? null };
+        const parts = ['n', 'c', 'd'].filter(k => typeof rec[k] === 'string' && now[k] !== null && rec[k] !== now[k]);
+        if (!parts.length) {
+            if (!mine) continue;
+            // back as printed. The tracking sheet also shows the colour of every type: that rule gets the light back if it moved.
+            if (x.m === 'Final Tracking' && currentCastingInventoryLoadedFor === pn && !invTrackingColoursAsPrinted(x.id)) await msSet(x.id, x.m, MS.ORANGE, { note: INV_CHANGED_NOTE });
+            else await msSet(x.id, x.m, MS.GREEN, { note: null });
+        } else {
+            const note = shownNote(parts);
+            if (mine && r.note === note) continue;
+            if (first) {
+                if (typeof rec.n !== 'string') continue;                 // nothing was seen before it changed: cannot tell
+                shownRecBy.set(x.key, rec);
+                await setSettingRow(x.key, rec);                         // first: without it "put back" could never be recognised
+            }
+            if (!here()) return;
+            await msSet(x.id, x.m, MS.ORANGE, { note });
+            if (!mine) { if (!turned.has(x.id)) turned.set(x.id, { what: new Set(), prints: [] }); const t = turned.get(x.id); parts.forEach(k => t.what.add(k)); t.prints.push(x.m === 'Labels' ? 'the labels' : 'the tracking sheet'); }
+        }
+        if (!here()) return;
+    }
+    if (turned.size) {
+        const lines = [...turned.entries()].map(([id, t]) => `${msCastName(id)}: ${shownNote([...t.what]).replace(/ changed after.*$/, '').toLowerCase()} changed after ${t.prints.join(' and ')} ${t.prints.length > 1 || t.prints[0] === 'the labels' ? 'were' : 'was'} printed`);
+        showToast(`${lines.join('; ')}. Print ${turned.size > 1 || [...turned.values()][0].prints.length > 1 || [...turned.values()][0].prints[0] === 'the labels' ? 'them' : 'it'} again (orange on the Releasability Board).`, 'warning', 14000);
+    }
+}
+
 /** Numbered pieces of a row: at least 1, except an extras-only row (quantity 0 with extras), which numbers none (2026-11-11). */
 function invQtyOf(inv) { const n = parseInt(inv.quantity, 10); return (n === 0 && (parseInt(inv.extras, 10) || 0) > 0) ? 0 : Math.max(1, n || 1); }
 /** Panel ids every casting should have, from the inventory: Map casting id → expected rows (the Tracking mirror). */
@@ -7657,6 +7811,7 @@ async function loadAllComponentsForCurrentProject() {
     const ids = currentCastings.map(c => c.id);
     try {
         currentCastingComponents = await loadAllComponentsForProject(ids);
+        shownSeenSnap();
     } catch (err) {
         logger.error('[project-portal] loadAllComponentsForProject failed:', err);
         currentCastingComponents = new Map();
@@ -9918,6 +10073,7 @@ async function runTrackingSync(opts = {}) {
         (a.sort_order ?? 0) - (b.sort_order ?? 0)
     );
 
+    shownSeenSnap();     // the panels as they were, before anything below renumbers them (2026-12-21)
     const expectedByCasting = expectedPanelsFor(sortedCastings, id => getInventoryFor(id));
     for (const casting of sortedCastings) {
         const expected = expectedByCasting.get(casting.id) || [];
@@ -9982,6 +10138,7 @@ async function runTrackingSync(opts = {}) {
 
     toastTrackingMismatch();
     if (currentTab === 'tracking') renderTracking();
+    shownPrintsSoon();   // labels / tracking sheets printed with other panel numbers, colours or descriptions go orange (2026-12-21)
 }
 
 /** Copy the fields that never renumber anything (sizes, colour, sealer) from the expected rows onto the live rows, by physical place. */
@@ -17406,8 +17563,46 @@ function buildStickerPrintHtml(casting, components, projectName) {
     </body></html>`;
 }
 
+/** The types of a casting whose panels have no color picked: their labels would print without it. */
+function stickerColorMissing(castingId) {
+    const types = [];
+    for (const c of getComponentsFor(castingId)) {
+        if (c.color_log_id || String(c.color || '').trim()) continue;
+        const t = String(c.type || '').trim() || '(no type)';
+        if (!types.includes(t)) types.push(t);
+    }
+    return types.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+/** Labels are not printed with the color missing (user 2026-12-21: "hey, there's no color picked for these types, pick
+ *  color first then print ... instead of printing labels that are missing key information"). Nothing is printed and no
+ *  light moves; the box names the types and leads to the Casting Inventory. */
+function showStickerColorStop(castingId, types) {
+    document.getElementById('pp-ms-gate')?.remove();
+    const el = document.createElement('div');
+    el.id = 'pp-ms-gate';
+    el.className = 'pp-ms-gate';
+    const shown = types.slice(0, 30).join(', ') + (types.length > 30 ? ` and ${types.length - 30} more` : '');
+    const noLog = !currentColorLogs.some(l => l && l.id);
+    el.innerHTML = `<div class="pp-ms-gate-box" role="alertdialog" aria-modal="true">
+        <div class="pp-ms-gate-title">&#9888; No color picked &mdash; labels not printed</div>
+        <div class="pp-ms-gate-text"><b>${escapeHtml(msCastName(castingId))}</b>: no color is picked for ${types.length === 1 ? 'this type' : `these ${types.length} types`}: <b>${escapeHtml(shown)}</b>.
+            Every label shows its color. ${noLog ? 'This job has no color log yet: create the color log, pick it on the Casting Inventory, then print the labels.' : 'Pick the color on the Casting Inventory first, then print the labels.'}</div>
+        <div class="pp-ms-gate-actions">
+            <button type="button" class="pp-secondary-btn" data-color-stop-close>Close</button>
+            <button type="button" class="pp-ms-gate-cancel" data-color-stop-go>${noLog ? 'Open Color Log' : 'Open Casting Inventory'}</button>
+        </div></div>`;
+    document.body.appendChild(el);
+    const done = () => { el.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') done(); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('click', (e) => { if (e.target === el) done(); });
+    el.querySelector('[data-color-stop-close]').addEventListener('click', done);
+    el.querySelector('[data-color-stop-go]').addEventListener('click', () => { done(); document.querySelector(`.pp-tab-btn[data-tab="${noLog ? 'color-log' : 'castings'}"]`)?.click(); });
+}
 async function handlePrintStickers(castingId) {
     if (!castingId) return;
+    const noColor = stickerColorMissing(castingId);
+    if (noColor.length) { showStickerColorStop(castingId, noColor); return; }
     if (!(await printGate([castingId], 'Labels'))) return;
     // the inventory gives a label its description and the print its mark
     try { if (currentCastingInventoryLoadedFor !== currentProjectNumber) await loadAllInventoryForCurrentProject(); }
@@ -18304,8 +18499,9 @@ async function handlePrintLabelConfirm() {
     if (!list) return;
     const ids = Array.from(list.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
     if (ids.length === 0) return;
-    if (!(await printGate(ids, 'Labels'))) return;
-    msArmStamp(ids, 'Labels');
+    // 2026-12-21: this print used to stamp the board's Labels light for every ticked casting, as if the PANEL labels had
+    // been printed (user: "a few jobs have them as green, but they're not in the folder"). A folder label is not a panel
+    // label: it touches no light and needs no gate. Only the Tracking tab's stickers turn Labels green.
     const castings = ids
         .map(id => (currentCastings || []).find(c => c.id === id))
         .filter(Boolean);
