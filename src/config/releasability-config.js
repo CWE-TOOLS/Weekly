@@ -73,6 +73,7 @@ export const TRACKING_ITEMS = [
   'Classroom #2',
   'Classroom #3',
   'Shop Folder Built',
+  'Folder Tab Label',        // 2026-12-21: set by the portal when the folder tab label is printed (Project Info)
   'Approved SDs',
   'Sample Approval',
   'Color Log',

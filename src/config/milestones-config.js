@@ -16,12 +16,14 @@ export const MANUAL_MILESTONES = [
 
 export const AUTO_MILESTONES = [
     'Color Log', 'Final Optimizer HRS', 'Casting Inventory', 'Labels', 'Final Tracking',
-    'Batching Sheets', 'Casting Layout', 'Shop Folder Built', 'Shop Folder Cover', 'Jig List', 'Staging'
+    'Batching Sheets', 'Casting Layout', 'Shop Folder Built', 'Shop Folder Cover', 'Jig List', 'Staging',
+    'Folder Tab Label'
 ];
 
 /** AUTO columns that are never clicked on the board, not even for a casting the portal has no record of yet (the other
- *  AUTO columns keep the old hand-set cell there). It was P. MANUAL until 2026-12-17, so no hand-set cell depends on it. */
-export const NEVER_CLICKED_MILESTONES = ['Final Optimizer HRS'];
+ *  AUTO columns keep the old hand-set cell there). It was P. MANUAL until 2026-12-17, so no hand-set cell depends on it.
+ *  Folder Tab Label is a column of 2026-12-21: nobody ever clicked it. */
+export const NEVER_CLICKED_MILESTONES = ['Final Optimizer HRS', 'Folder Tab Label'];
 
 /** The portal's "Releasability approvals" box (Casting Inventory tab; its own tab until 2026-11-19): one row per casting, these P. MANUAL columns.
  *  (Shop Folder Built is not here — Print INITIAL Cover on Project Info sets it.) */
@@ -41,13 +43,14 @@ export const MILESTONE_HOW = {
     'Classroom #2': 'Click the cell here for one casting, or use the Class Rooms tab in the portal to mark the classroom held for every casting in the phase (green = all held, orange = some).',
     'Classroom #3': 'Click the cell here for one casting, or use the Class Rooms tab in the portal to mark the classroom held for every casting in the phase (green = all held, orange = some).',
     'Shop Folder Built': 'Goes green the moment Print INITIAL Cover (Project Info tab) is printed for the castings in view: a printed cover means a physical folder exists.',
+    'Folder Tab Label': "Red until the folder tab label is printed (Folder Tab Label on the Project Info tab). Green when it is printed for that casting. Orange when what the label shows changes after the print: the project name (a job without phases), the phase name (a job with phases), the cast number or the color log. Green again when it is put back or printed again.",
     'Approved SDs': "Click the cell here, or tick it in the Releasability approvals box on the portal's Casting Inventory tab; both write the same record.",
     'Sample Approval': "Click the cell here, or tick it in the Releasability approvals box on the portal's Casting Inventory tab; both write the same record.",
     'Color Log': 'Orange once a colour is picked on any Casting Inventory row of the casting; green when Print Color Log is printed for it. Orange again when the casting gets another colour, or when the color log itself is edited after the print (ingredients, amounts, units, cement, cast method, finishing or sealing notes); green when it is put back or printed again.',
     'Final Optimizer HRS': "Red = no hours on the portal's Optimizer Hours tab. Orange once hours are entered. Green when the Optimizer Hours are printed for that casting (Print Optimizer on that tab). Orange again when the hours or tasks change after the print; green when they are put back or printed again. Staging notes alone do not count.",
     'Rebar/Drilling Layout': 'Click the cell to change it (nothing in the portal sets it yet).',
     'Casting Inventory': 'Red = nothing entered. Orange = being entered, or the PM pressed Ready for engineering. Green = engineering pressed Casting Inventory ready (the inventory is locked). Make changes reopens it and it goes orange again. Casting Inventory ready also settles anything printed through the hold before: still as printed → green, changed since → stays orange with a note.',
-    'Labels': "Green when the panel labels are printed from the Tracking tab (the folder label on Project Info does not count). Orange if they were printed before the inventory was final, or the inventory's types or quantities, a panel number, a color or a type description changed after: print them again. Labels do not print while a type has no color picked. A change in another casting of the job can move this casting's panel numbers. A size change alone does not count, the labels show no size.",
+    'Labels': "Green when the panel labels are printed from the Tracking tab (the folder tab label has its own column). Orange if they were printed before the inventory was final, or the inventory's types or quantities, a panel number, a color or a type description changed after: print them again. Labels do not print while a type has no color picked. A change in another casting of the job can move this casting's panel numbers. A size change alone does not count, the labels show no size.",
     'Final Tracking': "Green when the Final Tracking sheet is printed from the Tracking tab. Orange if it was printed before the inventory was final, or the inventory's types, quantities or colors, or a panel number, changed after: print it again. A change in another casting of the job can move this casting's panel numbers. A size change alone does not count, the sheet shows no size.",
     'Batching Sheets': 'Green when the batch tickets are printed (Batch Tickets tab or the Jane Street page). Orange while the inventory is being changed, or if it changed after printing. When engineering marks the inventory ready, the portal checks whether the tickets really change and turns this back to green if they do not. A casting split over its cast days: only the days whose tickets change are printed again, the note names them.',
     'Casting Layout': "Orange once forms are laid out on the Casting Layout tab, or once a special condition is set. Green when the layout is printed, or when the special-condition notice is printed (Print Layout on the Casting Layout tab). Orange again when the inventory or a base size changes after the print, unless the layout comes out the same (a piece with a base size is drawn at its base, so its concrete size alone does not count).",

@@ -136,7 +136,7 @@ import { attachLayoutDrag } from './casting-layout-drag.js?v=20261210-11';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261221-2';
-import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261221-1';
+import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261221-4';
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
 import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
@@ -879,7 +879,7 @@ function setActiveTab(tab) {
             else printBtn.textContent = 'Print';
         }
     }
-    // Print Label (folder labels) lives beside Print INITIAL Cover — Info tab only.
+    // Folder Tab Label (was "Print Label" until 2026-12-21) lives beside Print INITIAL Cover — Info tab only.
     const printLabelBtn = document.getElementById('pp-print-label-btn');
     if (printLabelBtn) printLabelBtn.hidden = (tab !== 'info');
     // Print FINAL Cover (QC sticker cover; was "Print Shop Folder Cover") — Info tab only.
@@ -1184,6 +1184,7 @@ async function handleSave({ silent = false } = {}) {
         document.getElementById('pp-f-project_number').readOnly = true;
         document.getElementById('pp-delete-btn').hidden = false;
         updateFormContext(saved);
+        tabLabelSoon();      // the project name is on the folder tab labels of a job without phases
         if (wasNew) {
             await loadAndRenderCastings();
         }
@@ -1309,6 +1310,7 @@ async function loadAndRenderCastings() {
     renderCastings();
     optLightSoon(null, 1500);   // hours entered or changed since the lights were last looked at
     shownPrintsSoon();          // labels / tracking sheets against what their print showed (2026-12-21)
+    tabLabelSoon(1500);         // folder tab labels against what their print said (2026-12-21)
     // Values the Cubic Calculator add-in (Fusion) put on the master list since the last look: the unlocked castings
     // that were blank or still held the old value take them now (2026-12-07). After the milestones: a changed volume
     // turns printed batch tickets orange by the usual rule.
@@ -1318,6 +1320,7 @@ async function loadAndRenderCastings() {
     loadWeeklyCastDates(castDayFor).then(async () => {
         if (currentProjectNumber !== castDayFor) return;
         refreshCastDayOnCards();
+        tabLabelSoon();                   // it waits for the cast days: a casting already cast is left alone
         refreshTypeMasterStatus();        // the "newer values" pill is not shown on a casting whose cast day has passed
         scheduleLayoutBaseDerive(400);    // a printed layout whose base sizes arrived or changed since: orange (2026-12-07)
         // castings with 2+ cast days get their Day columns (2026-11-20); never redrawn under someone who is typing
@@ -2596,6 +2599,7 @@ async function handleSaveCastingNow(id) {
             const idx = currentCastings.findIndex(c => c.id === id);
             if (idx !== -1) currentCastings[idx] = updated;
             castingDescSync(id, desc, descInput);   // the Optimizer Hours card shows the same description
+            tabLabelSoon();                         // the cast number is on the folder tab label
         }
         numInput.classList.remove('pp-cast-num-conflict'); numInput.removeAttribute('title');
         castNumConflictShown.delete(id);
@@ -6153,7 +6157,10 @@ function stampPrinted(castingIds, milestone) {
         // The Optimizer Hours print remembers the hours and tasks on the sheet (2026-12-17); a casting without hours stays red.
         const hoursNow = milestone === OPT_LIGHT ? optSheetNow(id) : null;
         if (hoursNow && !(hoursNow.total > 0)) continue;
-        const stamped = msSet(id, milestone, final ? MS.GREEN : MS.ORANGE, { note: final ? (hoursNow ? withInvMark('', 'oh=' + hoursNow.sig) : colourNote) : withInvMark(EARLY_PRINT_NOTE, invEarlyMarks(id, milestone)), stamp: true });
+        // The folder tab label remembers what it said (2026-12-21); without that nothing honest can be written down.
+        const tabNow = milestone === TAB_LABEL ? (tabLabelPrinting.get(id) || '') : '';
+        if (milestone === TAB_LABEL && !tabNow) continue;
+        const stamped = msSet(id, milestone, final ? MS.GREEN : MS.ORANGE, { note: final ? (hoursNow ? withInvMark('', 'oh=' + hoursNow.sig) : tabNow ? withInvMark('', 'ft=' + tabNow) : colourNote) : withInvMark(EARLY_PRINT_NOTE, invEarlyMarks(id, milestone)), stamp: true });
         // Labels and the tracking sheet remember the panel numbers (and the labels their colours and descriptions) they showed (2026-12-21).
         if (SHOWN_PRINTS.includes(milestone)) stamped.then(row => shownPrintRecord(id, milestone, row)).catch(() => { /* msSet reports its own failures */ });
         if (final && CI_DEPENDENT.includes(milestone)) invRebaseAfterPrint(id, milestone);
@@ -7160,7 +7167,7 @@ function updateMsFloat() {
             case 'optimizer': if (currentOptCastingId) html = msCastHead(currentOptCastingId) + optMsLine(currentOptCastingId); break;
             case 'staging': if (currentStagingCastingId) html = msCastHead(currentStagingCastingId) + msLine(currentStagingCastingId, 'Staging'); break;
             case 'color-log': html = msListChips(scoped, 'Color Log'); break;
-            case 'info': html = msListChips(scoped, 'Shop Folder Cover', 'Final Shop Folder Cover'); break;
+            case 'info': html = msListChips(scoped, TAB_LABEL) + msListChips(scoped, 'Shop Folder Cover', 'Final Shop Folder Cover'); break;
             default: html = '';
         }
     }
@@ -7708,11 +7715,7 @@ function crateNumFromPick(value) {
 //   "<PHASE>.T<truck>.<n>"   (project without phases: "T<truck>.<n>")
 // and a legacy plain "1" is crate 1 with no truck yet. Everything the user sees comes from crateParts().
 function crateCodePart(s) { return String(s ?? '').trim().toUpperCase().replace(/\s+/g, ''); }
-function phaseCode(phase) {
-    const words = String(phase?.phase_name || '').trim().split(/\s+/).filter(Boolean);
-    if (!words.length) return '';
-    return (words.length > 1 ? words.map(w => w[0]).join('') : words[0]).toUpperCase();
-}
+function phaseCode(phase) { return phaseCodeOf(phase?.phase_name); }   // the whole name since 2026-12-21 (was the first letters of its words)
 function crateParts(crate) {
     const raw = String(crate?.crate_number || '').trim();
     const m = raw.match(/^(?:[^.]+\.)?T(\d+)\.(.+)$/i);
@@ -7720,10 +7723,12 @@ function crateParts(crate) {
     const i = raw.lastIndexOf('.');
     return { truck: 0, num: i === -1 ? raw : raw.slice(i + 1) };   // legacy "1", or an older "P2.1.1"
 }
-function crateKey(truck, num) {
+function crateKey(truck, num, byId = false) {
     // Phase prefix keeps "Truck 1 · Crate 1" of one phase apart from the next. If the phase list has not
     // loaded yet, fall back to the start of the phase id so the key still carries the phase.
-    let pc = currentPhasesEnabled ? phaseCode(currentPhases.find(p => p.id === currentPhaseId)) : '';
+    // byId: the phase id on purpose, when the name's key is already taken by another phase (an older crate
+    // made under a name that was cut to its first letters, or a phase since renamed).
+    let pc = currentPhasesEnabled && !byId ? phaseCode(currentPhases.find(p => p.id === currentPhaseId)) : '';
     if (currentPhasesEnabled && !pc && currentPhaseId) pc = String(currentPhaseId).slice(0, 8).toUpperCase();
     return (pc ? pc + '.' : '') + 'T' + Number(truck || 0) + '.' + crateCodePart(num);
 }
@@ -7752,10 +7757,14 @@ async function createCrateOn(truck, num) {
     const existing = findCrate(truck, num);
     if (existing) return existing;
     try {
-        const crate = await createCrate(currentProjectNumber, {
-            crate_number: crateKey(truck, num),
-            phase_id: currentPhasesEnabled ? currentPhaseId : null
-        });
+        let crate;
+        try {
+            crate = await createCrate(currentProjectNumber, { crate_number: crateKey(truck, num), phase_id: currentPhasesEnabled ? currentPhaseId : null });
+        } catch (err) {
+            // Another phase already holds this hidden name: the same crate under the phase's id, which no other phase has.
+            if (!(currentPhasesEnabled && currentPhaseId && /duplicate|unique/i.test(String(err?.message || err)))) throw err;
+            crate = await createCrate(currentProjectNumber, { crate_number: crateKey(truck, num, true), phase_id: currentPhaseId });
+        }
         if (crate) currentCrates.push(crate);
         return crate || null;
     } catch (err) {
@@ -10129,6 +10138,7 @@ async function syncTrackingFromInventory(opts = {}) {
     } finally {
         syncInFlight = false;
         shownPrintsSoon();   // labels / tracking sheets against what their print showed (2026-12-21), once the panels are settled
+        tabLabelSoon();      // the color of a casting may have changed: its folder tab label
     }
 }
 
@@ -10496,6 +10506,7 @@ async function liveReloadProjectAndPhases() {
     renderPhasesSection();
     renderPhaseSwitcher();
     updateFormContext(project);
+    tabLabelSoon();          // another screen renamed the job or a phase: the folder tab labels
 }
 
 async function liveReloadTab(tab) {
@@ -10847,6 +10858,7 @@ async function ensureColorLogsLoaded() {
         showToast('Failed to load color log', 'error');
     }
     colorLogLoadedFor = currentProjectNumber;
+    tabLabelSoon();          // a color log renamed on another screen: the folder tab labels
     // The Color Log light follows the logs themselves (2026-12-14): first load = what they said; a reload after
     // another screen's edit is compared at once.
     try { clRecipeSnap(); deriveColorLogMilestones(); } catch (err) { logger.warn('[milestones] color log light not checked after the load:', err); }
@@ -11775,6 +11787,7 @@ async function saveColorLogNow() {
         setTimeout(() => setColorLogStatus(''), 1500);
         // a printed color log that was just edited: its castings' Color Log light goes orange (green when put back)
         clEnsureLightData().then(() => deriveColorLogMilestones()).catch(() => { /* the light is left as it is */ });
+        tabLabelSoon();      // the color log's name is on the folder tab labels
     } catch (err) {
         logger.error('[color-log] save failed', err);
         setColorLogStatus('error');
@@ -12645,7 +12658,7 @@ function wireEvents() {
         handlePrint();
     });
 
-    // Print Label (folder labels) — Info tab.
+    // Folder Tab Label — Info tab.
     document.getElementById('pp-print-label-btn')?.addEventListener('click', (e) => {
         e.preventDefault();
         openPrintLabelModal();
@@ -13512,10 +13525,20 @@ function wireEvents() {
         if (!input) return;
         const row = input.closest('.pp-phase-row[data-phase-id]');
         if (!row) return;
-        scheduleProjectPhaseRename(row.dataset.phaseId, input.value);
+        // A name that is refused (or empty) is not saved, so it is not taken over here either (2026-12-21).
+        const ok = scheduleProjectPhaseRename(row.dataset.phaseId, input.value);
         const phase = currentPhases.find(p => p.id === row.dataset.phaseId);
-        if (phase) phase.phase_name = input.value;
+        if (phase && ok) phase.phase_name = input.value;
     });
+    // Leaving the box with a name that was refused: back to the saved name, so the box never shows a name the job does not have.
+    phasesList?.addEventListener('focusout', (e) => {
+        const input = e.target.closest?.('input[data-action="phase-rename"]');
+        const phase = input ? currentPhases.find(p => p.id === input.closest('.pp-phase-row[data-phase-id]')?.dataset.phaseId) : null;
+        if (!phase) return;
+        if (!input.value.trim() || phaseNameProblem(phase.id, input.value)) input.value = phase.phase_name || '';
+        tabLabelSoon();
+    });
+    document.getElementById('pp-f-project_name')?.addEventListener('focusout', () => tabLabelSoon());
 
     // Shipping: per-crate event delegation (clicks)
     const shipList = document.getElementById('pp-ship-list');
@@ -16540,6 +16563,7 @@ async function handleEnablePhases() {
         }
         renderPhasesSection();
         renderPhaseSwitcher();
+        tabLabelSoon();      // the labels now start with the phase
         showToast('Phases enabled — Phase 1 created.', 'success');
     } catch (err) {
         logger.error('[project-portal] enablePhasesForProject failed:', err);
@@ -16551,10 +16575,10 @@ async function handleEnablePhases() {
 async function handleAddProjectPhase() {
     if (!currentProjectNumber || !currentPhasesEnabled) return;
     try {
-        const taken = new Set(currentPhases.map(p => String(p.phase_name || '').trim().toLowerCase()));
+        const taken = new Set(currentPhases.map(p => phaseCodeOf(p.phase_name)));
         let n = currentPhases.length + 1;
-        while (taken.has(`phase${n}`)) n += 1;
-        const newPhase = await createPhase(currentProjectNumber, { phase_name: `phase${n}` });
+        while (taken.has(`PHASE${n}`)) n += 1;
+        const newPhase = await createPhase(currentProjectNumber, { phase_name: `Phase ${n}` });
         if (newPhase) {
             currentPhases.push(newPhase);
             renderPhasesSection();
@@ -16566,13 +16590,26 @@ async function handleAddProjectPhase() {
     }
 }
 
-/** Phase names are one word — letters and numbers only (t5, a, 1, cast1 pass; "cast 1", "first cast" fail). */
-function isValidPhaseName(name) { return /^[A-Za-z0-9]+$/.test(String(name || '').trim()); }
-const PHASE_NAME_RULE = 'Phase names must be one word — letters and numbers only, no spaces (e.g. P2, North, cast1).';
+/** Phase names may have spaces (2026-12-21; they were one word from 2026-10-13, because the hidden crate names are
+ *  built from them and a name of several words was cut to its first letters, so two phases could collide). What the
+ *  crate names need is only that no two phases of a job come to the same code: the letters and numbers of the
+ *  name in capitals ("By Type" = "BYTYPE" = "by-type"). A name that does is refused; nothing else is. */
+function phaseCodeOf(name) { return String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+function phaseNameProblem(phaseId, name) {
+    const t = String(name || '').trim();
+    if (!t) return '';
+    const code = phaseCodeOf(t);
+    if (!code) return 'A phase name needs at least one letter or number.';
+    const clash = currentPhases.find(p => p.id !== phaseId && phaseCodeOf(p.phase_name) === code);
+    return clash ? `Another phase of this job is already called "${String(clash.phase_name || '').trim()}". Give this one a different name.` : '';
+}
 
+/** Saves the new name in a moment. False when there is nothing to save: an empty box, or a name that is refused. */
 function scheduleProjectPhaseRename(phaseId, name) {
-    if (!phaseId) return;
-    if (String(name || '').trim() && !isValidPhaseName(name)) { showToast(PHASE_NAME_RULE, 'error'); return; }
+    if (!phaseId) return false;
+    if (!String(name || '').trim()) { if (phaseRenameSaveTimers.has(phaseId)) { clearTimeout(phaseRenameSaveTimers.get(phaseId)); phaseRenameSaveTimers.delete(phaseId); } return false; }
+    const problem = phaseNameProblem(phaseId, name);
+    if (problem) { if (phaseRenameSaveTimers.has(phaseId)) { clearTimeout(phaseRenameSaveTimers.get(phaseId)); phaseRenameSaveTimers.delete(phaseId); } showToast(problem, 'error'); return false; }
     if (phaseRenameSaveTimers.has(phaseId)) clearTimeout(phaseRenameSaveTimers.get(phaseId));
     const handle = setTimeout(async () => {
         phaseRenameSaveTimers.delete(phaseId);
@@ -16583,12 +16620,15 @@ function scheduleProjectPhaseRename(phaseId, name) {
             if (updated) {
                 const idx = currentPhases.findIndex(p => p.id === phaseId);
                 if (idx >= 0) currentPhases[idx] = { ...currentPhases[idx], ...updated };
+                renderPhaseSwitcher();
+                tabLabelSoon();      // the phase is on the folder tab labels of its castings
             }
         } catch (err) {
             logger.error('[project-portal] renamePhase failed:', err);
         }
     }, 350);
     phaseRenameSaveTimers.set(phaseId, handle);
+    return true;
 }
 
 async function handleDeleteProjectPhase(phaseId) {
@@ -18404,10 +18444,12 @@ function handlePrintList() {
     doc.close();
 }
 
-// ---------- Print Folder Labels (Project Info) ----------
-// One adhesive label per selected casting for the project folder. Same label
-// stock as the tracking stickers (4in x 0.75in): project name + casting # on
-// top, color log name below.
+// ---------- Folder Tab Labels (Project Info; "Print Label" until 2026-12-21) ----------
+// One adhesive label per selected casting for the tab of the project folder. Same label
+// stock as the tracking stickers (4in x 0.75in).
+// user, 2026-12-21: "for jobs that have no phases, project name, cast, color log; for jobs that have phases,
+// phase, cast, color log" (the piece count is gone), and "this will be automatic on the RB ... if anything tied to
+// what the folder tab label displays changes, checkbox is orange and needs to be reprinted".
 
 const FOLDER_LABEL_CSS = `
 @page { size: 4in 0.75in; margin: 0; }
@@ -18430,34 +18472,131 @@ body { font-family: 'Segoe UI', Arial, sans-serif; color: #000; background: #fff
 .fl-head { font-weight: bold; font-size: 12pt; letter-spacing: 0.01em; line-height: 1.1; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fl-color { font-size: 13pt; line-height: 1.1; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 0.03in; }
 .fl-color.fl-empty { color: #666; font-style: italic; font-size: 10pt; }
-.fl-count { font-size: 10pt; font-weight: normal; font-style: normal; color: #333; }
 `;
 
 // Single color-log name to print for a casting: the most-common color log among
-// its components, else the project's active log (see getActiveBatchColorLog).
-function folderLabelColorName(casting) {
-    const log = getActiveBatchColorLog(casting, null);
-    return (log?.name || '').trim();
+// its components, else the project's first log (the choice getActiveBatchColorLog makes).
+function folderLabelColorName(casting, logs = currentColorLogs) {
+    const counts = new Map();
+    for (const c of (currentCastingComponents.get(casting?.id) || [])) if (c.color_log_id) counts.set(c.color_log_id, (counts.get(c.color_log_id) || 0) + 1);
+    let bestId = null, bestN = -1;
+    for (const [id, n] of counts) if (n > bestN) { bestId = id; bestN = n; }
+    const hit = bestId ? (logs || []).find(l => l.id === bestId) : null;
+    return String((hit || (logs || [])[0])?.name || '').trim();
+}
+
+// ---- What a folder tab label says, and its light on the Releasability Board ----
+// Red until it is printed; green when printed; orange when what it says changed after the print; green again when
+// that is put back or it is printed again. The print remembers what it said in its own row's note: [inv:ft=<sig>].
+// The check never judges with data that is not in memory for THIS job (the lesson of the Labels false alarm of
+// 2026-12-21): the castings must belong to the job, their panels and the phase names must be loaded, the color logs
+// are read fresh, and nothing is judged while somebody is still typing a name. A casting already cast is left alone.
+const TAB_LABEL = 'Folder Tab Label';
+const TAB_NOTE_TAIL = ' changed after the folder tab label was printed — print it again';
+const tabLabelPrinting = new Map();     // casting id -> what the label being printed says (read by stampPrinted)
+let tabLabelTimer = null, tabLabelBusy = false;
+/** { kind: 'h' (starts with the phase) | 'p' (starts with the project name), top, cast, color } */
+function tabLabelText(casting, projectName, logs = currentColorLogs) {
+    const phase = currentPhasesEnabled ? String(currentPhases.find(p => p.id === casting.phase_id)?.phase_name || '').trim() : '';
+    const project = String(projectName || '').trim().replace(/\s*\n\s*/g, ' ');
+    return { kind: phase ? 'h' : 'p', top: phase || project || 'PROJECT NAME', cast: formatStickerCasting(casting.casting_number), color: folderLabelColorName(casting, logs) };
+}
+function tabLabelSig(t) { return t.kind + invHash(t.top) + '.' + invHash(t.cast) + '.' + invHash(t.color); }
+function tabLabelMark(r) {
+    const m = String(r?.note || '').match(INV_MARK_RE);
+    const part = m ? m[1].split(';').find(x => x.startsWith('ft=')) : null;
+    return part ? part.slice(3) : '';
+}
+function isTabLabelNote(r) { return msNote(r).endsWith(TAB_NOTE_TAIL); }
+/** What differs between the printed label and the label as it would print now: words for the note, [] when the same. */
+function tabLabelDiff(printed, t) {
+    const was = String(printed || '').split('.'), now = tabLabelSig(t).split('.');
+    const out = [];
+    if (was[0] !== now[0]) out.push(t.kind === 'h' ? 'Phase' : 'Project name');
+    if (was[1] !== now[1]) out.push('Cast number');
+    if (was[2] !== now[2]) out.push('Color log');
+    return out;
+}
+function tabLabelNote(words) {
+    const text = words.length > 1 ? words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1] : words[0];
+    return text.charAt(0) + text.slice(1).toLowerCase() + TAB_NOTE_TAIL;
+}
+function tabLabelNeedsReprint(castingId) { const r = msRow(castingId, TAB_LABEL); return !!r && r.status === MS.ORANGE && isTabLabelNote(r); }
+/** Somebody is still typing one of the names a label shows. */
+function tabLabelTyping() {
+    const a = document.activeElement;
+    return !!a && (a.id === 'pp-f-project_name' || !!a.matches?.('input[data-action="phase-rename"], .pp-cast-card input[data-field="casting_number"], #pp-cl-name'));
+}
+/** Check the folder tab label lights of the job in a moment. Never awaited, never throws. */
+function tabLabelSoon(delay = 900) {
+    clearTimeout(tabLabelTimer);
+    if (!msOn() || !currentProjectNumber) return;
+    tabLabelTimer = setTimeout(() => { tabLabelCheck().catch(err => logger.warn('[milestones] folder tab label light not checked (left as it is):', err)); }, delay);
+}
+async function tabLabelCheck() {
+    tabLabelTimer = null;
+    const pn = currentProjectNumber;
+    if (!pn || !msOn() || formViewHidden()) return;
+    if (tabLabelBusy || tabLabelTyping()) { tabLabelSoon(1500); return; }
+    if (syncInFlight) return;                                           // the panel rebuild asks again when it is done
+    const here = () => currentProjectNumber === pn && !formViewHidden();
+    const mine = (c) => String(c.project_number || '') === String(pn);
+    const cands = () => currentCastings.filter(c => {
+        if (!mine(c) || !shownPanelsKnown(c.id)) return false;          // not this job's casting, or its panels are not in memory
+        const r = msRow(c.id, TAB_LABEL);
+        if (!r || !tabLabelMark(r) || !(r.status === MS.GREEN || tabLabelNeedsReprint(c.id))) return false;
+        return ['none', 'today', 'soon'].includes(castDayInfo(c).state); // cast days not read yet: cannot tell; already cast: left alone
+    });
+    if (!cands().length) return;
+    if (currentPhasesEnabled && phasesLoadedFor !== pn) return;         // the phase names are not in memory: cannot tell
+    tabLabelBusy = true;
+    try {
+        const logs = await loadColorLogsForProject(pn);                 // fresh: a log may have been renamed on another screen
+        if (!here()) return;
+        if (syncInFlight || tabLabelTyping()) { tabLabelSoon(1500); return; }
+        const name = document.getElementById('pp-f-project_name')?.value || '';
+        const wanted = (c) => {
+            const r = msRow(c.id, TAB_LABEL), printed = tabLabelMark(r);
+            const words = tabLabelDiff(printed, tabLabelText(c, name, logs));
+            if (!words.length) return r.status === MS.GREEN ? null : { status: MS.GREEN, note: withInvMark('', 'ft=' + printed) };
+            const note = tabLabelNote(words);
+            return r.status === MS.ORANGE && msNote(r) === note ? null : { status: MS.ORANGE, note: withInvMark(note, 'ft=' + printed) };
+        };
+        if (!cands().some(c => wanted(c))) return;
+        // Judge against the lights as stored now: another screen may have printed a moment ago.
+        const rows = await loadMilestonesForProject(pn);
+        if (!here() || syncInFlight || tabLabelTyping()) { if (here()) tabLabelSoon(1500); return; }
+        for (const c of currentCastings) {
+            const r = rows.get(c.id)?.get(TAB_LABEL);
+            if (!r || !mine(c)) continue;
+            if (!msByCasting.has(c.id)) msByCasting.set(c.id, new Map());
+            msByCasting.get(c.id).set(TAB_LABEL, r);
+        }
+        for (const c of cands()) {
+            const w = wanted(c);
+            if (!w) continue;
+            await msSet(c.id, TAB_LABEL, w.status, { note: w.note });
+            if (!here() || syncInFlight) return;
+        }
+        updateMsFloat(); refreshInlineMs();
+    } finally { tabLabelBusy = false; }
 }
 
 function buildFolderLabelHtml(castings, projectName) {
     const cleanProject = (projectName || '').trim().replace(/\s*\n\s*/g, ' ') || 'PROJECT NAME';
     const labels = castings.map(c => {
-        const castLabel = formatStickerCasting(c.casting_number);
-        const colorName = folderLabelColorName(c);
-        const compCount = (currentCastingComponents.get(c.id) || []).length;
-        const countHtml = compCount > 0 ? ` <span class="fl-count">(${compCount} Pcs)</span>` : '';
-        const colorHtml = colorName
-            ? `<div class="fl-color">${escapeHtml(colorName)}${countHtml}</div>`
-            : `<div class="fl-color fl-empty">No color log${countHtml}</div>`;
+        const t = tabLabelText(c, projectName);
+        const colorHtml = t.color
+            ? `<div class="fl-color">${escapeHtml(t.color)}</div>`
+            : `<div class="fl-color fl-empty">No color log</div>`;
         return `
             <div class="fl-label">
-                <div class="fl-head">${escapeHtml(cleanProject)} : ${escapeHtml(castLabel)}</div>
+                <div class="fl-head">${escapeHtml(t.top)} : ${escapeHtml(t.cast)}</div>
                 ${colorHtml}
             </div>
         `;
     }).join('');
-    return `<!doctype html><html><head><meta charset="utf-8"><title>Folder Labels — ${escapeHtml(cleanProject)}</title><style>${FOLDER_LABEL_CSS}</style></head><body>
+    return `<!doctype html><html><head><meta charset="utf-8"><title>Folder Tab Labels — ${escapeHtml(cleanProject)}</title><style>${FOLDER_LABEL_CSS}</style></head><body>
         ${labels}
     </body></html>`;
 }
@@ -18489,21 +18628,29 @@ async function openPrintLabelModal() {
     }
 
     const castings = currentCastings || [];
+    const projectName = document.getElementById('pp-f-project_name')?.value || '';
+    // Ticked to start with: the castings whose label is not printed yet, or is out of date (2026-12-21). A job the
+    // board does not follow keeps every casting ticked, as before.
+    const due = (c) => !msOn() || msStatus(c.id, TAB_LABEL) !== MS.GREEN;
+    const hint = document.getElementById('pp-print-label-hint');
+    if (hint) hint.textContent = `Pick the castings to print a folder tab label for. Each label shows ${currentPhasesEnabled ? 'the phase' : 'the project name'} and the cast on top, with the color log below.`
+        + (msOn() ? ' Printing turns Folder Tab Label green on the Releasability Board. Castings whose label is already printed and still right start unticked.' : '');
     if (castings.length === 0) {
         list.innerHTML = '<p class="pp-import-remakes-empty">No castings yet — add castings first.</p>';
     } else {
         list.innerHTML = castings.map(c => {
-            const castLabel = formatStickerCasting(c.casting_number);
+            const t = tabLabelText(c, projectName);
             const desc = (c.description || '').trim();
-            const colorName = folderLabelColorName(c);
-            return `<label class="pp-print-label-row">
-                    <input type="checkbox" value="${escapeAttr(c.id)}" checked>
-                    <span class="pp-pl-cast">${escapeHtml(castLabel)}${desc ? ` <span class="pp-pl-desc">${escapeHtml(desc)}</span>` : ''}</span>
-                    <span class="pp-pl-color${colorName ? '' : ' pp-pl-color-empty'}">${escapeHtml(colorName || 'No color log')}</span>
+            const r = msOn() ? msRow(c.id, TAB_LABEL) : null;
+            const tip = !msOn() ? '' : !r ? 'Not printed yet' : r.status === MS.GREEN ? `Printed${msWhen(r) ? ' ' + msWhen(r) : ''}, still right` : (msNote(r) || 'Not printed yet');
+            return `<label class="pp-print-label-row"${tip ? ` title="${escapeAttr(tip)}"` : ''}>
+                    <input type="checkbox" value="${escapeAttr(c.id)}"${due(c) ? ' checked' : ''}>
+                    ${msOn() ? msDot(r?.status || MS.RED) : ''}
+                    <span class="pp-pl-cast">${t.kind === 'h' ? escapeHtml(t.top) + ' : ' : ''}${escapeHtml(t.cast)}${desc ? ` <span class="pp-pl-desc">${escapeHtml(desc)}</span>` : ''}</span>
+                    <span class="pp-pl-color${t.color ? '' : ' pp-pl-color-empty'}">${escapeHtml(t.color || 'No color log')}</span>
                 </label>`;
         }).join('');
     }
-    if (allCb) allCb.checked = castings.length > 0;
     updatePrintLabelSubmitState();
     modal.hidden = false;
 }
@@ -18578,15 +18725,22 @@ async function handlePrintLabelConfirm() {
     if (ids.length === 0) return;
     // 2026-12-21: this print used to stamp the board's Labels light for every ticked casting, as if the PANEL labels had
     // been printed (user: "a few jobs have them as green, but they're not in the folder"). A folder label is not a panel
-    // label: it touches no light and needs no gate. Only the Tracking tab's stickers turn Labels green.
+    // label: only the Tracking tab's stickers turn Labels green. Since later that day it has its own light, Folder Tab
+    // Label, and needs no gate (nothing on it comes from the inventory's sizes or counts).
     const castings = ids
         .map(id => (currentCastings || []).find(c => c.id === id))
         .filter(Boolean);
     if (castings.length === 0) return;
-
+    closePrintLabelModal();
+    printFolderTabLabels(castings);
+}
+/** One print job with the folder tab label of each of these castings; their light is stamped with what the labels say. */
+function printFolderTabLabels(castings) {
     const projectName = (document.getElementById('pp-f-project_name')?.value || '').trim();
     const html = buildFolderLabelHtml(castings, projectName);
-    closePrintLabelModal();
+    tabLabelPrinting.clear();
+    for (const c of castings) tabLabelPrinting.set(c.id, tabLabelSig(tabLabelText(c, projectName)));
+    msArmStamp(castings.map(c => c.id), TAB_LABEL);
 
     const prior = document.getElementById('pp-folder-label-frame');
     if (prior) prior.remove();
