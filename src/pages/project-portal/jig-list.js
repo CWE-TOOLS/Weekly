@@ -572,6 +572,31 @@ function buildJigs(){
   return { jigs, over, clr, customs };
 }
 function customLabel(kind){ return kind === 'cnc' ? 'CNC' : 'custom'; }
+/** Why buildJigs() gave nothing, said so the screen can act on it (2026-12-21). The old
+    message always led with "a valid width", also when the widths were fine and only the
+    foot depth was missing (a cross-section saved with 0 layers). Plain text: used in alerts. */
+function noJigReason(){
+  let src = S.panels;
+  if (currentGroup) src = src.filter(p => (p.group||'').trim() === currentGroup);
+  const sized = src.filter(p => parseInches(p.W) > 0);
+  if (!sized.length){
+    return src.some(p => p.custom)
+      ? 'Nothing to draw here: the only panels are custom / CNC jigs with no width, and those are reminders only (not drawn). Add a panel with a width to generate jigs.'
+      : 'Add at least one panel with a valid width to generate jigs.';
+  }
+  // The widths are fine, so what is missing is a usable foot depth for their thickness.
+  const secs = [...new Set(sized.map(p => p.sec || 0))];
+  const tag = si => multiSec() ? ' for the ' + secTag({ sec: si }) + ' thickness' : '';
+  const none = secs.filter(si => !S.depths.some(dp => (dp.sec || 0) === si));
+  if (none.length){
+    const si = none[0], n = (S.sections[si] && S.sections[si].heights.length) || 0;
+    return 'The panel widths are fine. What is missing is a foot depth' + tag(si) + ': '
+      + (n ? 'the Foot Depths table has no row for it.' : 'the Cross-Section is set to 0 layers, so no foot depth was made.')
+      + ' Set "# of layers" in the Cross-Section to 1 or more (or use "+ Add extra depth" in the Foot Depths table).';
+  }
+  return 'The panel widths are fine. What is missing is a foot depth' + tag(secs[0])
+    + ': the layer heights in the Cross-Section are not filled in yet. Fill in the heights (or use "+ Add extra depth" in the Foot Depths table).';
+}
 /* Printed pages are bilingual (2026-10-14): English first, Spanish in a muted italic (.es). */
 function es(txt){ return `<span class="es">${txt}</span>`; }
 function esBlock(txt){ return `<span class="es es-block">${txt}</span>`; }
@@ -829,7 +854,7 @@ function renderOutput(){
 
   const { html, jigs } = jigPagesHTML();
   if (!jigs.length){
-    out.innerHTML = `<div class="emptyhint">Add at least one panel with a valid width — and at least one foot depth — to generate jigs.</div>`;
+    out.innerHTML = `<div class="emptyhint">${esc(noJigReason())}</div>`;
     updateJigFloats();
     return;
   }
@@ -1114,7 +1139,7 @@ async function printJigs(){
   if (!S) return;
   const out = document.getElementById('jig-output');
   const pages = out ? out.querySelectorAll('.page') : [];
-  if (!pages.length){ alert('Add at least one panel with a valid width to generate jigs.'); return; }
+  if (!pages.length){ alert(noJigReason()); return; }
   if (!(await jigGate())) return;
   printViaIframe('Jig List — ' + projTitle(), [...pages].map(p => p.outerHTML).join(''));
   jigStamp();
@@ -2170,9 +2195,9 @@ function deliverableParts(){
   if (!S) return null;
   const savedGroup = currentGroup;
   currentGroup = null;
-  let jig;
-  try { jig = jigPagesHTML(); } finally { currentGroup = savedGroup; }
-  if (!jig.jigs.length){ alert('Add at least one panel with a valid width — and at least one foot depth — before printing or saving the deliverable.'); return null; }
+  let jig, why = '';
+  try { jig = jigPagesHTML(); if (!jig.jigs.length) why = noJigReason(); } finally { currentGroup = savedGroup; }
+  if (!jig.jigs.length){ alert(why + ' The deliverable cannot be printed or saved before that.'); return null; }
   const xsec = S.sections.map((sec, si) => `<section class="page">${xsecPrintHTML(si)}</section>`).join('');
   const plan = buildCutPlan();
   let cut = '';
