@@ -10,6 +10,7 @@ import { initializeApp, setupBackwardCompatibility, getAppStatus } from './core/
 import { initializeErrorHandler } from './core/error-handler.js';
 import { logger } from './utils/logger.js';
 import { initFreshnessLabel, startVisiblePolling } from './utils/auto-refresh.js';
+import { enableReadMemo } from './utils/db-read-memo.js';
 import './utils/number-wheel-guard.js';   // the mouse wheel must not change a focused number box (user 2026-11-03)
 logger.debug('📋 Weekly Schedule Viewer - Phase 8');
 logger.debug('⚡ ES6 Modules: Loading...');
@@ -19,6 +20,9 @@ initializeErrorHandler();
 
 // Set up backward compatibility for legacy code
 setupBackwardCompatibility();
+
+// The weekly keeps what it read from the portal database until a save to that table is announced (2026-12-21)
+enableReadMemo();
 
 // Start the application
 initializeApp()

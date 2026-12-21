@@ -46,6 +46,7 @@ import { setAllTasks, getAllTasks } from '../core/state.js';
 import { logger } from '../utils/logger.js';
 import { normalizeProjectName, taskDescCastingKey, taskDescNameKey } from '../utils/ui-utils.js';
 import { debug } from '../utils/debug.js';
+import { memoRead, forgetAllReads } from '../utils/db-read-memo.js';   // 2026-12-21: the weekly re-reads a table only after a save to it was announced
 
 /**
  * Race a promise against a timeout
@@ -96,6 +97,7 @@ export async function fetchAllTasks(suppressEvents = false, opts = undefined) {
     // opts (2026-12-08): { force: true } = the Refresh Data button — read the schedule itself, no saved copy of any age;
     // { skipLocal: true } = another screen pressed it — skip only this browser's short-lived copy.
     const sheetOpts = opts && (opts.force === true || opts.skipLocal === true) ? { force: opts.force === true, skipLocal: opts.skipLocal === true } : undefined;
+    if (sheetOpts) forgetAllReads();   // Refresh Data (here or on another screen): read everything again
     debug.log('[Startup] Starting fetchAllTasks');
     debug.time('[Startup] fetchAllTasks');
 
@@ -116,9 +118,9 @@ export async function fetchAllTasks(suppressEvents = false, opts = undefined) {
 
         const [sheetsTasks, manualTasks, taskDescriptions, projects] = await Promise.all([
             fetchWithTimeout(fetchSheetsTasks(sheetOpts), 45000, 'Google Sheets'),
-            fetchWithTimeout(loadManualTasks(), 15000, 'Supabase'),
-            fetchWithTimeout(fetchTaskDescriptions(), 15000, 'Supabase task descriptions'),
-            fetchWithTimeout(loadAllProjects(), 15000, 'Supabase projects')
+            fetchWithTimeout(memoRead('manualTasks', ['weekly_tasks'], null, () => loadManualTasks()), 15000, 'Supabase'),
+            fetchWithTimeout(memoRead('taskDescriptions', ['task_descriptions'], null, () => fetchTaskDescriptions()), 15000, 'Supabase task descriptions'),
+            fetchWithTimeout(memoRead('projects', ['projects'], null, () => loadAllProjects()), 15000, 'Supabase projects')
         ]);
 
         debug.timeEnd('[Startup] Google Sheets fetch');
@@ -484,7 +486,8 @@ export async function enrichTasksWithPieces(tasks) {
 
         // Resolve (project#, casting#) -> casting id via one bulk castings query.
         const projectNumbers = [...new Set(linked.map(t => String(t.projectNumber).trim()))];
-        const castings = await loadCastingsForProjects(projectNumbers);
+        const pnKey = [...projectNumbers].sort();   // what the kept answers below were asked for
+        const castings = await memoRead('castings', ['project_castings'], pnKey, () => loadCastingsForProjects(projectNumbers));
         if (!castings || castings.length === 0) return;
 
         const idByKey = new Map();
@@ -510,13 +513,14 @@ export async function enrichTasksWithPieces(tasks) {
         // color-log-title / batch-count enrichment below.
         // batchRulesByProject (2026-11-25): jobs with their own batching rules (portal: Batch Tickets, Job Batching)
         // weekBatch (2026-12-10): what the weekly printed for the shop, and which castings' batching changed since
+        const idKey = [...referencedIds].sort();
         const [inventoryByCasting, ticketsByCasting, colorLogsByProject, batchRulesByProject, milestones, weekBatch] = await Promise.all([
-            loadAllInventoryForProject([...referencedIds]),
-            loadBatchTicketsForCastings([...referencedIds]),
-            loadColorLogsForProjects(projectNumbers),
-            loadBatchRulesMap(projectNumbers).catch(err => { logger.error('[data-service] batch rules load failed (non-fatal):', err); return new Map(); }),
-            loadMilestonesForProjects(projectNumbers).catch(err => { logger.error('[data-service] milestones load failed (non-fatal):', err); return { byCasting: new Map(), touched: new Set() }; }),
-            loadWeekBatch([...referencedIds]).catch(err => { logger.error('[data-service] week batch records load failed (non-fatal):', err); return { printed: new Map(), need: new Map() }; })
+            memoRead('inventory', ['casting_inventory'], idKey, () => loadAllInventoryForProject([...referencedIds])),
+            memoRead('batchTickets', ['batch_tickets'], idKey, () => loadBatchTicketsForCastings([...referencedIds])),
+            memoRead('colorLogs', ['color_logs'], pnKey, () => loadColorLogsForProjects(projectNumbers)),
+            memoRead('batchRules', ['plant_schedule_settings'], pnKey, () => loadBatchRulesMap(projectNumbers)).catch(err => { logger.error('[data-service] batch rules load failed (non-fatal):', err); return new Map(); }),
+            memoRead('milestones', ['casting_milestones'], pnKey, () => loadMilestonesForProjects(projectNumbers)).catch(err => { logger.error('[data-service] milestones load failed (non-fatal):', err); return { byCasting: new Map(), touched: new Set() }; }),
+            memoRead('weekBatch', ['plant_schedule_settings'], idKey, () => loadWeekBatch([...referencedIds])).catch(err => { logger.error('[data-service] week batch records load failed (non-fatal):', err); return { printed: new Map(), need: new Map() }; })
         ]);
         // Per-casting inventory summary (2026-10-21): the portal's title-block line
         // "N types · pcs · cu ft · ff sq ft" plus the pieces per type (qty + extras), in inventory order.
@@ -591,7 +595,8 @@ export async function enrichTasksWithPieces(tasks) {
         try {
             const multi = [...castDatesById].filter(([, dates]) => dates.length > 1).map(([id]) => id);
             if (multi.length) {
-                const rows = await loadSettingRows(multi.map(id => LAYOUT_DAYS_PREFIX + id));
+                const dayKeys = multi.map(id => LAYOUT_DAYS_PREFIX + id);
+                const rows = await memoRead('layoutDays', ['plant_schedule_settings'], [...dayKeys].sort(), () => loadSettingRows(dayKeys));
                 // read against the inventory as it is now: each row keeps its numbers per day (a renamed type, reordered rows)
                 for (const [k, v] of rows) { const id = k.slice(LAYOUT_DAYS_PREFIX.length); daysCfgById.set(id, resolveLayoutDays(v, inventoryByCasting.get(id) || [])); }
             }

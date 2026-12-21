@@ -142,6 +142,32 @@ function isCacheTooStale(cache) {
     return cacheAge > CACHE_CONFIG.MAX_STALE_MS;
 }
 
+/* ---------------------------------------------------------------------------------------------------------
+ * Quiet database (2026-12-21). The shared copy is one row of about 0.6 MB. Until now every screen downloaded
+ * the whole row on each 5-minute tick, and whoever refreshed it wrote the whole row back, changed or not
+ * (about 60,000 rewrites). Now:
+ *   - a write that CHANGES the copy stamps the row with a content marker in `updated_by`
+ *     ("<client>@c<time>"); a refresh that found the SAME schedule only moves `last_updated`;
+ *   - a screen first reads the small columns; when the marker is the one it already holds, it reuses the
+ *     data it has (a fresh JSON.parse each time, so nothing a caller adds to a task leaks into the next load).
+ * A row written by a page that predates this (plain client id, no "@c") is always downloaded in full.
+ * --------------------------------------------------------------------------------------------------------- */
+const META_COLUMNS = 'id,last_updated,updated_by,is_updating,update_lock_client,update_started_at,total_fetches,total_errors,consecutive_errors,last_error,last_error_at,version,created_at';
+const heldCopies = new Map();   // cacheKey -> { marker, json, canon } of the row as this page last downloaded / wrote it
+const isContentMarker = (v) => typeof v === 'string' && v.includes('@c');
+const newContentMarker = () => `${clientId}@c${Date.now().toString(36)}`;
+const wasCleared = (row) => !(new Date(row && row.last_updated).getTime() > 86400000);   // clearCache() sets 1970
+/** The same data gives the same text whatever order the database returns an object's keys in. */
+function canonicalJson(value) {
+    return JSON.stringify(value, (_k, v) => (v && typeof v === 'object' && !Array.isArray(v))
+        ? Object.keys(v).sort().reduce((o, k) => { o[k] = v[k]; return o; }, {})
+        : v);
+}
+function holdCopy(cacheKey, marker, tasksData) {
+    try { heldCopies.set(cacheKey, { marker: marker == null ? null : String(marker), json: JSON.stringify(tasksData), canon: null }); }
+    catch (_) { heldCopies.delete(cacheKey); }
+}
+
 /**
  * Get current cache from Supabase
  * @param {string} cacheKey - Cache identifier (default: 'primary')
@@ -158,6 +184,20 @@ async function getCache(cacheKey = 'primary') {
 
         const supabase = getSupabaseClient();
 
+        // Small columns first: the data itself is downloaded only when its marker is not the one held here.
+        const held = heldCopies.get(cacheKey);
+        if (held && isContentMarker(held.marker)) {
+            const { data: meta, error: metaError } = await supabase
+                .from('sheets_cache')
+                .select(META_COLUMNS)
+                .eq('id', cacheKey)
+                .single();
+            if (!metaError && meta && meta.updated_by === held.marker && !wasCleared(meta)) {
+                logger.debug(`[Cache:${cacheKey}] copy unchanged (${(performance.now() - startTime).toFixed(0)}ms) - data not downloaded again`);
+                return { ...meta, tasks_data: JSON.parse(held.json) };
+            }
+        }
+
         const { data, error } = await supabase
             .from('sheets_cache')
             .select('*')
@@ -170,6 +210,7 @@ async function getCache(cacheKey = 'primary') {
             logger.error(`[Cache:${cacheKey}] Failed to get cache (${duration}ms):`, error);
             return null;
         }
+        if (data) holdCopy(cacheKey, data.updated_by, data.tasks_data);
 
         logger.debug(`[Cache:${cacheKey}] Retrieved cache in ${duration}ms`);
         return data;
@@ -255,9 +296,10 @@ async function releaseUpdateLock(cacheKey = 'primary') {
  * Update cache with fresh Google Sheets data
  * @param {Array} tasksData - Fresh tasks data from Google Sheets
  * @param {string} cacheKey - Cache identifier (default: 'primary')
- * @returns {Promise<boolean>} True if update successful
+ * @param {Object|null} prev - The row this page read before it fetched (to tell "same schedule" from "changed")
+ * @returns {Promise<{ok: boolean, changed: boolean}>} ok = stored; changed = the copy's data was rewritten
  */
-async function updateCache(tasksData, cacheKey = 'primary') {
+async function updateCache(tasksData, cacheKey = 'primary', prev = null) {
     const startTime = performance.now();
 
     try {
@@ -275,31 +317,60 @@ async function updateCache(tasksData, cacheKey = 'primary') {
             .eq('id', cacheKey)
             .single();
 
+        const bookkeeping = {
+            last_updated: new Date().toISOString(),
+            last_error: null,
+            last_error_at: null,
+            consecutive_errors: 0,
+            total_fetches: ((currentCache && currentCache.total_fetches) || 0) + 1
+        };
+
+        // Same schedule as the copy this page read a moment ago: move the time, leave the 0.6 MB of data alone.
+        // The write is tied to the marker that was read, so it lands only if nobody rewrote the copy meanwhile.
+        const held = heldCopies.get(cacheKey);
+        if (prev && prev.updated_by && !wasCleared(prev) && held && held.marker === prev.updated_by) {
+            let same = false;
+            try {
+                if (held.canon == null) held.canon = canonicalJson(JSON.parse(held.json));
+                same = held.canon === canonicalJson(JSON.parse(JSON.stringify(tasksData)));
+            } catch (_) { same = false; }
+            if (same) {
+                const marker = isContentMarker(prev.updated_by) ? prev.updated_by : newContentMarker();
+                const { data: touched, error: touchError } = await supabase
+                    .from('sheets_cache')
+                    .update({ ...bookkeeping, updated_by: marker })
+                    .eq('id', cacheKey)
+                    .eq('updated_by', prev.updated_by)
+                    .select('id');
+                if (!touchError) {
+                    if (touched && touched.length) held.marker = marker;
+                    // no row touched = another screen rewrote the copy in between: theirs stands
+                    logger.debug(`[Cache:${cacheKey}] schedule unchanged - data not rewritten (${(performance.now() - startTime).toFixed(0)}ms)`);
+                    return { ok: true, changed: false };
+                }
+                logger.warn(`[Cache:${cacheKey}] light update failed, writing the whole copy:`, touchError);
+            }
+        }
+
+        const marker = newContentMarker();
         const { error } = await supabase
             .from('sheets_cache')
-            .update({
-                tasks_data: tasksData,
-                last_updated: new Date().toISOString(),
-                updated_by: clientId,
-                last_error: null,
-                last_error_at: null,
-                consecutive_errors: 0,
-                total_fetches: ((currentCache && currentCache.total_fetches) || 0) + 1
-            })
+            .update({ ...bookkeeping, tasks_data: tasksData, updated_by: marker })
             .eq('id', cacheKey);
 
         const duration = (performance.now() - startTime).toFixed(0);
 
         if (error) {
             logger.error(`[Cache:${cacheKey}] Failed to update cache (${duration}ms):`, error);
-            return false;
+            return { ok: false, changed: false };
         }
 
+        holdCopy(cacheKey, marker, tasksData);
         logger.debug(`[Cache:${cacheKey}] Cache updated in database in ${duration}ms (${tasksData.length} items)`);
-        return true;
+        return { ok: true, changed: true };
     } catch (err) {
         logger.error(`[Cache:${cacheKey}] Exception updating cache:`, err);
-        return false;
+        return { ok: false, changed: false };
     }
 }
 
@@ -382,7 +453,7 @@ async function broadcastCacheUpdate(info = {}, cacheKey = 'primary') {
  * @param {string} cacheKey - Cache identifier (default: 'primary')
  * @returns {Promise<Array|null>} Fresh data or null if failed
  */
-async function fetchAndUpdateCache(fetchFunction, cacheKey = 'primary') {
+async function fetchAndUpdateCache(fetchFunction, cacheKey = 'primary', prev = null) {
     const startTime = performance.now();
     logger.info(`[Cache:${cacheKey}] 🔄 Fetching fresh data from Google Sheets API... (leader: ${clientId.substring(0, 12)}...)`);
 
@@ -395,14 +466,15 @@ async function fetchAndUpdateCache(fetchFunction, cacheKey = 'primary') {
         }
 
         // Update cache
-        const updateSuccess = await updateCache(tasksData, cacheKey);
+        const written = await updateCache(tasksData, cacheKey, prev);
 
-        if (!updateSuccess) {
+        if (!written.ok) {
             throw new Error('Failed to update cache in Supabase');
         }
 
-        // Broadcast to all clients
-        await broadcastCacheUpdate({ tasksCount: tasksData.length }, cacheKey);
+        // Broadcast to all clients ("unchanged" = same schedule as before: pages waiting for this refresh are
+        // released, pages that only listen have nothing to reload)
+        await broadcastCacheUpdate({ tasksCount: tasksData.length, unchanged: !written.changed }, cacheKey);
 
         const duration = (performance.now() - startTime).toFixed(0);
         logger.info(`[Cache:${cacheKey}] ✅ Fetched ${tasksData.length} items from Google Sheets API in ${duration}ms`);
@@ -481,10 +553,11 @@ function dispatchCacheUpdate(payload) {
     logger.debug('[Cache] Received cache update broadcast:', payload);
     // Invalidate local copy so the next read pulls fresh data
     const broadcastedKey = payload && payload.payload && payload.payload.cache_key;
-    if (broadcastedKey) {
+    const unchanged = !!(payload && payload.payload && payload.payload.unchanged === true);   // same schedule (2026-12-21)
+    if (broadcastedKey && !unchanged) {
         clearLocalCache(broadcastedKey);
     }
-    if (cacheOnUpdate) {
+    if (cacheOnUpdate && !unchanged) {
         try {
             cacheOnUpdate(payload);
         } catch (err) {
@@ -607,13 +680,13 @@ export async function loadFromCacheOrFetch(forceRefresh = false, cacheKey = 'pri
 const backgroundRefreshes = new Map();   // cacheKey -> Promise while a refresh is running from this page
 /** Refresh the shared cache without blocking the caller: one attempt at the lock; if someone else holds it, they
  *  are refreshing already and their broadcast reaches every open page. */
-function refreshCacheInBackground(fetchFunction, cacheKey = 'primary') {
+function refreshCacheInBackground(fetchFunction, cacheKey = 'primary', prev = null) {
     if (backgroundRefreshes.has(cacheKey)) return backgroundRefreshes.get(cacheKey);
     const p = (async () => {
         try {
             const lockAcquired = await acquireUpdateLock(cacheKey);
             if (!lockAcquired) { logger.info(`[Cache:${cacheKey}] background refresh: someone else is refreshing`); return; }
-            const fresh = await fetchAndUpdateCache(fetchFunction, cacheKey);
+            const fresh = await fetchAndUpdateCache(fetchFunction, cacheKey, prev);
             if (Array.isArray(fresh)) writeLocalCache(cacheKey, fresh);
             logger.info(`[Cache:${cacheKey}] background refresh done (${Array.isArray(fresh) ? fresh.length : 0} tasks)`);
         } catch (err) {
@@ -651,7 +724,7 @@ async function _loadFromCacheOrFetchImpl(forceRefresh, cacheKey, fetchFunction) 
         // Stale but usable (older than the 5-min TTL, younger than MAX_STALE): show it NOW and refresh behind the
         // scenes. Nobody waits for whoever is refreshing any more (that wait was up to 30 s). 2026-10-23
         if (!forceRefresh && cache && Array.isArray(cache.tasks_data) && cache.tasks_data.length > 0 && !isCacheFresh(cache) && !isCacheTooStale(cache)) {
-            refreshCacheInBackground(fetchFunction, cacheKey);
+            refreshCacheInBackground(fetchFunction, cacheKey, cache);
             return cache.tasks_data;
         }
 
@@ -687,7 +760,7 @@ async function _loadFromCacheOrFetchImpl(forceRefresh, cacheKey, fetchFunction) 
 
         if (lockAcquired) {
             // We got the lock - we're the leader, fetch and update
-            const freshData = await fetchAndUpdateCache(fetchFunction, cacheKey);
+            const freshData = await fetchAndUpdateCache(fetchFunction, cacheKey, cache);
 
             if (freshData) {
                 return freshData;
@@ -712,7 +785,10 @@ async function _loadFromCacheOrFetchImpl(forceRefresh, cacheKey, fetchFunction) 
             if (forceRefresh) {
                 logger.info(`[Cache:${cacheKey}] forced refresh while someone else is refreshing: reading the sheet directly`);
                 const direct = await fetchFunction();
-                if (Array.isArray(direct) && await updateCache(direct, cacheKey)) await broadcastCacheUpdate({ tasksCount: direct.length }, cacheKey);
+                if (Array.isArray(direct)) {
+                    const written = await updateCache(direct, cacheKey, cache);
+                    if (written.ok) await broadcastCacheUpdate({ tasksCount: direct.length, unchanged: !written.changed }, cacheKey);
+                }
                 return direct;
             }
             // Check if cache is too stale to wait
@@ -809,6 +885,7 @@ export async function clearCache(cacheKey = 'primary') {
             .from('sheets_cache')
             .update({
                 tasks_data: [],
+                updated_by: clientId,                    // no content marker: nobody may reuse the data they hold
                 last_updated: new Date(0).toISOString(), // Force stale
                 is_updating: false,
                 update_lock_client: null,
@@ -822,6 +899,7 @@ export async function clearCache(cacheKey = 'primary') {
         }
 
         clearLocalCache(cacheKey);
+        heldCopies.delete(cacheKey);
         logger.info(`[Cache:${cacheKey}] ✅ Cache cleared`);
         return true;
     } catch (err) {

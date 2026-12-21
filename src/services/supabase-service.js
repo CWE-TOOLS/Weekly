@@ -13,6 +13,7 @@ import { logger } from '../utils/logger.js';
 import { normalizeProjectName, taskDescCastingKey, taskDescNameKey } from '../utils/ui-utils.js';
 import { isInDegradedMode } from '../utils/browser-compat.js';
 import { fetchTaskDescriptionsREST, loadManualTasksREST } from './supabase-rest-fallback.js';
+import { noteSignal, forgetTable, memoListening } from '../utils/db-read-memo.js';   // 2026-12-21: the weekly keeps its reads until a save is announced
 // Supabase client and channel state
 let supabaseClient = null;
 let refreshChannel = null;
@@ -89,6 +90,7 @@ function installWriteAnnouncer(client) {
 }
 
 function announceWrite(info) {
+    forgetTable(info.table);   // this page's own save: its kept copy of that table is out of date
     const project = info.project || (typeof window !== 'undefined' && window.__portalProject) || null;
     sendRefreshSignal({ action: PORTAL_CHANGED + info.table, table: info.table, project, castingId: info.castingId || null, clientId: CLIENT_ID })
         .catch(() => { /* best effort */ });
@@ -197,7 +199,10 @@ export function getSupabaseClient() {
 /**
  * Set up subscription to refresh signals
  */
+let refreshChannelGen = 0;   // only the newest channel's status says whether this page hears saves
 function setupRefreshSubscription() {
+    const gen = ++refreshChannelGen;
+    memoListening(false);        // nothing is heard until the new channel reports SUBSCRIBED
     // Tear down any prior (likely dead) channel before re-subscribing.
     if (refreshChannel) {
         try { refreshChannel.unsubscribe(); } catch (_) { /* ignore */ }
@@ -212,11 +217,13 @@ function setupRefreshSubscription() {
         .subscribe((status) => {
             if (status === 'SUBSCRIBED') {
                 logger.debug('✅ Subscribed to refresh signals');
+                if (gen === refreshChannelGen) memoListening(true);    // saves are heard again from here on
                 // Healthy again — reset backoff and cancel any pending reconnect.
                 refreshReconnectAttempts = 0;
                 if (refreshReconnectTimer) { clearTimeout(refreshReconnectTimer); refreshReconnectTimer = null; }
             } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
                 logger.warn(`⚠️ Refresh subscription ${status} — scheduling reconnect`);
+                if (gen === refreshChannelGen) memoListening(false);   // deaf: nothing kept may be trusted until the channel is back
                 scheduleRefreshReconnect();
             }
         });
@@ -247,6 +254,7 @@ let refreshReloadInFlight = false;
  * @param {Object} payload - Refresh signal payload
  */
 function handleRefreshSignal(payload) {
+    try { noteSignal(signalInfo(payload)); } catch (_) { /* the memo must never stop a refresh */ }
     if (isPortalChange(payload) && isOwnSignal(payload)) return;   // our own save — nothing to reload
     pendingRefreshPayloads.push(payload);
     if (!refreshWindowTimer) {
