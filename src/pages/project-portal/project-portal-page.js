@@ -5516,25 +5516,63 @@ function reprintOthersPlace() {
     if (invFloatEl && !invFloatEl.hidden) invFloatEl.style.top = Math.round(underReprint(headerBottom() + 12)) + 'px';
     try { window.__ppJigFloats?.(); } catch { /* the Jig List tab was never opened */ }
 }
+// 2026-12-22 (user: the Job Batching bubble "gets buried" at the bottom of the column): the last box used to squeeze
+// itself into whatever was left, so the boxes above never knew it was short of room. Now every box counts at its
+// FULL height, and the column gives way from the top, least useful words first:
+//   1. the green "matches" box loses its sentence (the title says it),  2. Print again loses its sentence,
+//   3. Print again shows its title and button only,  4. the Castings list gets shorter and scrolls (never under two rows).
+// Whatever is still missing after that scrolls inside the last box, as before.
+const CASTS_LIST_MIN = 64;
 function placeReprintFloat() {
     const shown = !!reprintEl && !reprintEl.hidden;
+    const top = Math.round(msTopOffset() + 12);
+    // the room the boxes under it take, each at its full height (a box that scrolls inside counts unclipped)
+    let lo = Infinity, hi = -Infinity;
+    for (const id of REPRINT_UNDER_IDS) {
+        const el = document.getElementById(id);
+        if (!el || el.hidden) continue;
+        const r = el.getBoundingClientRect();
+        lo = Math.min(lo, r.top);
+        hi = Math.max(hi, r.top + Math.max(r.height, el.scrollHeight + (el.offsetHeight - el.clientHeight)));
+    }
+    let need = hi > lo ? hi - lo + 8 : 0;
+    // ... as if nothing had given way yet: put back what steps 1 and 4 took on the last pass
+    const green = (staleFloatEl && !staleFloatEl.hidden && staleFloatEl.classList.contains('pp-bt-fresh')) ? staleFloatEl : null;
+    const wasTight = !!staleFloatEl && staleFloatEl.classList.contains('pp-stale-tight');
+    let greenGain = 0;
+    if (green) {
+        green.classList.remove('pp-stale-tight'); const full = green.offsetHeight;
+        green.classList.add('pp-stale-tight'); greenGain = Math.max(0, full - green.offsetHeight);
+        green.classList.toggle('pp-stale-tight', wasTight);
+        if (wasTight) need += greenGain;
+    }
+    const list = (castsFloatEl && !castsFloatEl.hidden) ? castsFloatEl.querySelector('.pp-bt-casts-float-list') : null;
+    const oldListMax = castsFloatEl?.querySelector('.pp-bt-casts-float-list')?.style.maxHeight || '';
+    const listFull = list ? Math.min(list.scrollHeight, Math.round(window.innerHeight * 0.4)) : 0;   // 40vh is its own limit
+    if (list && oldListMax) need += Math.max(0, listFull - list.clientHeight);
+
     if (shown) {
-        const top = Math.round(msTopOffset() + 12);
         reprintEl.style.top = top + 'px';
         reprintEl.style.zIndex = clZoomSide ? '54' : '';
-        let lo = Infinity, hi = -Infinity;
-        for (const id of REPRINT_UNDER_IDS) { const el = document.getElementById(id); if (el && !el.hidden) { const r = el.getBoundingClientRect(); lo = Math.min(lo, r.top); hi = Math.max(hi, r.bottom); } }
-        const need = hi > lo ? hi - lo + 8 : 0;                           // the room the boxes under it take
-        const over = () => top + reprintEl.offsetHeight + need > window.innerHeight - 8;
         reprintEl.classList.remove('pp-reprint-tight', 'pp-reprint-compact');
-        if (over()) reprintEl.classList.add('pp-reprint-tight');
-        if (over()) reprintEl.classList.add('pp-reprint-compact');
     }
-    const rect = shown && !clZoomSide ? reprintEl.style.top + '|' + reprintEl.offsetHeight : '';
+    let tight = false;
+    const short = () => (shown && !clZoomSide ? top + reprintEl.offsetHeight : top - 8) + need - (tight ? greenGain : 0) - (window.innerHeight - 12);   // 12 = the bottom margin the last box keeps (batch-rules.js)
+    const hasColumn = need > 0;
+    if (hasColumn && short() > 0 && greenGain > 0) tight = true;                       // 1
+    if (shown && hasColumn && short() > 0) reprintEl.classList.add('pp-reprint-tight');    // 2
+    if (shown && hasColumn && short() > 0) reprintEl.classList.add('pp-reprint-compact');  // 3
+    let listMax = '';
+    if (list && hasColumn && short() > 0 && listFull > CASTS_LIST_MIN) listMax = Math.max(CASTS_LIST_MIN, Math.round(listFull - short())) + 'px';   // 4
+    if (staleFloatEl) staleFloatEl.classList.toggle('pp-stale-tight', tight);
+    for (const l of castsFloatEl ? castsFloatEl.querySelectorAll('.pp-bt-casts-float-list') : []) l.style.maxHeight = l === list ? listMax : '';
+
+    const rect = (shown && !clZoomSide ? reprintEl.style.top + '|' + reprintEl.offsetHeight : '') + '|' + (tight ? 't' : '') + '|' + listMax;
     if (rect !== reprintRect) { reprintRect = rect; reprintOthersPlace(); }     // it moved, grew, shrank or left: the others follow
 }
 function placeReprintSoon() { if (!reprintPlaceRaf) reprintPlaceRaf = requestAnimationFrame(() => { reprintPlaceRaf = 0; placeReprintFloat(); }); }
 document.addEventListener('scroll', placeReprintSoon, { passive: true, capture: true });
+document.addEventListener('click', (e) => { if (e.target.closest?.('[data-btr-expand], [data-btr-collapse]')) placeReprintSoon(); });   // the Job Batching bubble opened or folded
 window.addEventListener('resize', placeReprintSoon, { passive: true });
 
 /** The pop-up: everything that is out of date, by the paper it prints on. One kind of paper at a time. */
@@ -14764,6 +14802,7 @@ function updateRulesFloat() {
         onChange: handleBatchRulesChange
     });
     syncFloatShift();
+    placeReprintSoon();   // the column makes room for it (2026-12-22)
 }
 
 // ---- Target Slump bubble (2026-11-25, user: "add the slump inputs as a bubble too") ----

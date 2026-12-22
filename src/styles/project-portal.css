@@ -4533,6 +4533,8 @@ body.pp-printing .pp-tab-panel[data-panel="color-log"] { display: none !importan
 .pp-bt-stale.pp-bt-fresh .pp-bt-stale-float-title { color: #15803d; font-size: 14px; }
 .pp-bt-stale.pp-bt-fresh .pp-bt-stale-link { color: #15803d; }
 .pp-bt-stale-float.pp-bt-fresh { box-shadow: 0 10px 30px rgba(21, 128, 61, 0.3); }
+/* short of room in the right column: the green box keeps its title, the sentence goes (2026-12-22) */
+.pp-bt-stale-float.pp-bt-fresh.pp-stale-tight .pp-bt-stale-float-text { display: none; }
 /* quick info header inside the floating box, and the floating casting pills under it */
 .pp-bt-float-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .pp-bt-float-cast { font-size: 15px; font-weight: 900; letter-spacing: 0.04em; }
