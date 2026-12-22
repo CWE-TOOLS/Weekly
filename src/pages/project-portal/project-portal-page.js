@@ -158,6 +158,7 @@ import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, sub
 import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261214-1';
 import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261216-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
+import { initOptimizerSync, openOptimizerSync, optimizerSyncAvailable } from './optimizer-sync.js?v=20261222-3';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
 const STATUS_SORT_ORDER = {
@@ -882,6 +883,9 @@ function setActiveTab(tab) {
     // Folder Tab Label (was "Print Label" until 2026-12-21) lives beside Print INITIAL Cover — Info tab only.
     const printLabelBtn = document.getElementById('pp-print-label-btn');
     if (printLabelBtn) printLabelBtn.hidden = (tab !== 'info');
+    // Sync Optimizer Names: Info tab only, and only where the Optimizer is connected (today: the demo copy).
+    const optSyncBtn = document.getElementById('pp-opt-sync-btn');
+    if (optSyncBtn) optSyncBtn.hidden = (tab !== 'info') || !optimizerSyncAvailable();
     // Print FINAL Cover (QC sticker cover; was "Print Shop Folder Cover") — Info tab only.
     const printShopFolderBtn = document.getElementById('pp-print-shop-folder-btn');
     if (printShopFolderBtn) printShopFolderBtn.hidden = (tab !== 'info');
@@ -12949,6 +12953,22 @@ function wireEvents() {
     document.getElementById('pp-print-label-btn')?.addEventListener('click', (e) => {
         e.preventDefault();
         openPrintLabelModal();
+    });
+
+    // Sync Optimizer Names — Info tab (user 2026-12-22). The job as the portal has it right now, every phase.
+    initOptimizerSync({
+        showToast,
+        getJob: () => currentProjectNumber ? {
+            number: currentProjectNumber,
+            name: String(document.getElementById('pp-f-project_name')?.value || '').replace(/\s+/g, ' ').trim(),
+            phased: !!currentPhasesEnabled,
+            phases: (currentPhases || []).map(p => ({ id: p.id, name: p.phase_name })),
+            castings: (currentCastings || []).map(c => ({ id: c.id, number: c.casting_number, phaseId: c.phase_id || null })),
+        } : null,
+    });
+    document.getElementById('pp-opt-sync-btn')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        openOptimizerSync();
     });
 
     // Print FINAL Cover (QC sticker cover; was "Print Shop Folder Cover") — Info tab.

@@ -7538,3 +7538,51 @@ body.pp-clay-zoom-open .pp-ms-float { display: none !important; }
 .pp-clay-ab-pc:has(input:checked) { background: #dbeafe; border-color: #60a5fa; }
 .pp-clay-ab-pc.pp-clay-ab-taken { color: #94a3b8; cursor: not-allowed; background: #f8fafc; }
 .pp-clay-ab input[type="checkbox"] { width: 15px; height: 15px; margin: 0; }
+
+/* ---- Sync Optimizer Names (Project Info) ---- */
+.pp-modal.pp-os-modal { max-width: 860px; display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
+.pp-os-body { overflow: auto; gap: 10px; }
+.pp-os-demo { background: #fef3c7; border: 1px solid #fcd34d; color: #78350f; border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+.pp-os-demo-link { color: #1d4ed8; font-weight: 600; margin-right: auto; }
+.pp-os-sheets { font-size: 13px; color: #334155; }
+.pp-os-sheets .off { display: block; color: #b91c1c; }
+.pp-os-sum { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 14px; padding: 8px 12px; background: #f1f5f9; border-radius: 8px; }
+.pp-os-sum span { color: #475569; font-size: 13px; }
+.pp-os-warn, .pp-os-error { background: #fee2e2; border: 1px solid #fca5a5; color: #7f1d1d; border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+.pp-os-all { display: flex; gap: 8px; align-items: center; font-weight: 700; }
+.pp-os-list { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
+.pp-os-group + .pp-os-group { border-top: 1px solid #e2e8f0; }
+.pp-os-phase { display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: #f8fafc; }
+.pp-os-phase label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.pp-os-phase-sum { margin-left: auto; font-size: 12px; color: #64748b; text-align: right; }
+.pp-os-caret { border: 0; background: transparent; cursor: pointer; font-size: 14px; color: #475569; width: 22px; padding: 0; }
+.pp-os-casts { border-top: 1px solid #e2e8f0; }
+.pp-os-casts.flat { border-top: 0; }
+.pp-os-cast { display: flex; gap: 10px; align-items: center; padding: 6px 10px 6px 40px; cursor: pointer; }
+.pp-os-casts.flat .pp-os-cast { padding-left: 10px; }
+.pp-os-cast + .pp-os-cast { border-top: 1px solid #f1f5f9; }
+.pp-os-cast:hover { background: #f8fafc; }
+.pp-os-num { flex: 0 0 64px; font-weight: 700; color: #1e3a8a; background: #dbeafe; border-radius: 999px; text-align: center; padding: 1px 8px; font-size: 12px; overflow-wrap: anywhere; }
+.pp-os-want { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.pp-os-want b { font-weight: 600; }
+.pp-os-want small { color: #64748b; font-size: 12px; }
+.pp-os-cast.s-missing .pp-os-want b { color: #64748b; font-weight: 500; }
+.pp-os-pill { flex: 0 0 auto; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.pp-os-pill.p-ok { background: #dcfce7; color: #166534; }
+.pp-os-pill.p-todo { background: #ffedd5; color: #9a3412; }
+.pp-os-pill.p-none { background: #e2e8f0; color: #475569; }
+.pp-os-pill.p-bad { background: #fee2e2; color: #991b1b; }
+.pp-os-empty { padding: 10px 12px; color: #64748b; font-size: 13px; }
+.pp-os-done { font-size: 16px; font-weight: 700; padding: 10px 12px; border-radius: 8px; background: #f1f5f9; }
+.pp-os-done.ok { background: #dcfce7; color: #14532d; }
+.pp-os-h { margin: 6px 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #334155; }
+.pp-os-h.ok { color: #166534; } .pp-os-h.bad { color: #b91c1c; }
+.pp-os-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pp-os-table th { text-align: left; font-size: 11px; text-transform: uppercase; color: #64748b; padding: 4px 8px; border-bottom: 1px solid #e2e8f0; }
+.pp-os-table td { padding: 5px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+.pp-os-table td.was { color: #64748b; text-decoration: line-through; }
+.pp-os-table td.now { font-weight: 600; }
+.pp-os-ul { margin: 0; padding-left: 20px; font-size: 13px; }
+.pp-os-ul li { margin: 3px 0; }
+.pp-os-foot { margin: 2px 0 0; font-size: 12px; color: #64748b; }
+#pp-os-actions { align-items: center; padding: 12px 20px 16px; margin-top: 0; border-top: 1px solid #e2e8f0; }
