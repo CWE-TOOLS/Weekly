@@ -7457,7 +7457,7 @@ function updateMsFloat() {
             case 'optimizer': if (currentOptCastingId) html = msCastHead(currentOptCastingId) + optMsLine(currentOptCastingId); break;
             case 'staging': if (currentStagingCastingId) html = msCastHead(currentStagingCastingId) + msLine(currentStagingCastingId, 'Staging'); break;
             case 'color-log': html = msListChips(scoped, 'Color Log'); break;
-            case 'info': html = msListChips(scoped, TAB_LABEL) + msListChips(scoped, 'Shop Folder Cover', 'Final Shop Folder Cover'); break;
+            case 'info': html = msListChips(scoped, TAB_LABEL) + '<span class="pp-ms-break"></span>' + msListChips(scoped, 'Shop Folder Cover', 'Final Shop Folder Cover'); break;   // each list on its own line (user 2026-12-22)
             default: html = '';
         }
     }

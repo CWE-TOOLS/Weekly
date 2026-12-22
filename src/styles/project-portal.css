@@ -4665,6 +4665,9 @@ body.pp-printing .pp-tab-panel[data-panel="color-log"] { display: none !importan
 .pp-ms-body { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; flex: 1 1 auto; }
 .pp-ms-cast { font-weight: 800; color: #0f172a; font-size: 12px; margin-left: 6px; padding-left: 10px; border-left: 2px solid #e2e8f0; }
 .pp-ms-cast:first-child { margin-left: 0; padding-left: 0; border-left: none; }
+/* a second list of lights starts on its own line, flush left under the first (2026-12-22) */
+.pp-ms-break { flex: 0 0 100%; height: 0; }
+.pp-ms-break + .pp-ms-cast { margin-left: 0; padding-left: 0; border-left: none; }
 .pp-ms-line { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; }
 .pp-ms-label { font-weight: 600; color: #1e293b; }
 .pp-ms-when { color: #94a3b8; font-size: 11px; white-space: nowrap; }
