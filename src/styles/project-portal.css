@@ -384,6 +384,8 @@ body { overflow: visible; }
     font-weight: 700;
     cursor: pointer;
     flex-shrink: 0;
+    max-width: 340px;            /* a phase not named yet carries the whole project name (2026-12-22) */
+    text-overflow: ellipsis;
 }
 .pp-phase-switcher:hover {
     background: #dbeafe;
@@ -1447,6 +1449,15 @@ body.pp-inv-dragging, body.pp-inv-dragging * { user-select: none !important; -we
 .pp-pl-desc { font-weight: 400; color: #64748b; }
 .pp-pl-color { margin-left: auto; color: #475569; font-size: 0.85rem; }
 .pp-pl-color.pp-pl-color-empty { color: #9ca3af; font-style: italic; }
+/* Folder tab label pop-up: a phase not named yet (2026-12-22) */
+.pp-pl-warn { margin: 6px 0 8px; padding: 8px 10px; border: 1px solid #fca5a5; border-radius: 6px; background: #fef2f2; color: #7f1d1d; font-size: 13px; line-height: 1.45; }
+.pp-pl-warn[hidden] { display: none; }
+.pp-pl-warn-go { margin-left: 6px; padding: 2px 10px; border: 1px solid #b91c1c; border-radius: 999px; background: #fff; color: #b91c1c; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.pp-pl-warn-go:hover { background: #fee2e2; }
+.pp-pl-tag-off, .pp-pl-tag-long { margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.pp-pl-tag-off { background: #fee2e2; color: #991b1b; }
+.pp-pl-tag-long { background: #fef3c7; color: #92400e; cursor: help; }
+.pp-print-label-row-off, .pp-print-label-row-off input { cursor: not-allowed; }
 .pp-inv-input {
     width: 100%;
     padding: 4px 6px;
@@ -5836,6 +5847,21 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
     border-color: #cbd5e1;
     background: #f8fafc;
 }
+/* A phase that still has the name it was created with ("<project name> Phase 2"): grey until it is given its own (2026-12-22) */
+.pp-phase-name.pp-phase-name-default { color: #94a3b8; font-style: italic; }
+.pp-phase-default-tag {
+    flex: 0 0 auto;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: #fff7ed;
+    border: 1px solid #fdba74;
+    color: #9a3412;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: help;
+}
+.pp-phase-default-tag[hidden] { display: none; }
 .pp-phase-name:focus {
     outline: none;
     border-color: #1d4ed8;

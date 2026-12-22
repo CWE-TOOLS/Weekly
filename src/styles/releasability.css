@@ -1194,11 +1194,26 @@ html {
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1.4;
-  max-width: 64px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  /* Never cut short (2026-12-22): the phase name says which folder this is. It stays on one line while there is
+     room; when the cell runs out, the project name gives way first (below), and only then does this tag wrap. */
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: 10px;
 }
+.cast-number-label, .cast-number-badge { flex-shrink: 0; white-space: nowrap; }
+/* A row with a phase: the project name is the part that gives way, at most two lines and then "...". */
+.project-name-cell.has-phase .project-name {
+  flex: 1 1000 auto;
+  min-width: 3.5rem;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.project-name-cell.has-phase .cast-number-wrap { flex: 0 1 auto; min-width: 0; }
 
 /* Drag handle */
 .drag-handle {

@@ -136,7 +136,7 @@ import { attachLayoutDrag } from './casting-layout-drag.js?v=20261210-11';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261221-5';
-import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261221-4';
+import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261222-1';
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
 import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
@@ -13766,6 +13766,7 @@ function wireEvents() {
         if (!input) return;
         const row = input.closest('.pp-phase-row[data-phase-id]');
         if (!row) return;
+        markPhaseRowDefault(input);
         // A name that is refused (or empty) is not saved, so it is not taken over here either (2026-12-21).
         const ok = scheduleProjectPhaseRename(row.dataset.phaseId, input.value);
         const phase = currentPhases.find(p => p.id === row.dataset.phaseId);
@@ -13777,6 +13778,7 @@ function wireEvents() {
         const phase = input ? currentPhases.find(p => p.id === input.closest('.pp-phase-row[data-phase-id]')?.dataset.phaseId) : null;
         if (!phase) return;
         if (!input.value.trim() || phaseNameProblem(phase.id, input.value)) input.value = phase.phase_name || '';
+        markPhaseRowDefault(input);
         tabLabelSoon();
     });
     document.getElementById('pp-f-project_name')?.addEventListener('focusout', () => tabLabelSoon());
@@ -13846,9 +13848,16 @@ function wireEvents() {
         if (!num) { showToast('A crate needs a number.', 'error'); renderShipping(); return; }
         const clash = findCrate(truck, num);
         if (clash && clash.id !== crate.id) { showToast(`${crateDisplay(clash)} already exists in this phase — pick another number.`, 'error'); renderShipping(); return; }
-        const key = crateKey(truck, num);
+        let key = crateKey(truck, num);
         try {
-            const updated = await updateCrate(crate.id, { crate_number: key });
+            let updated;
+            try { updated = await updateCrate(crate.id, { crate_number: key }); }
+            catch (err) {
+                // Another phase already holds this hidden name (a phase renamed since): the same crate under this phase's id (2026-12-22).
+                if (!(currentPhasesEnabled && currentPhaseId && /duplicate|unique/i.test(String(err?.message || err)))) throw err;
+                key = crateKey(truck, num, true);
+                updated = await updateCrate(crate.id, { crate_number: key });
+            }
             Object.assign(crate, updated || { crate_number: key });
         } catch (err) {
             logger.error('[project-portal] crate rename failed:', err);
@@ -14031,7 +14040,7 @@ function wireEvents() {
     document.getElementById('pp-print-label-all')?.addEventListener('change', (e) => {
         const list = document.getElementById('pp-print-label-list');
         if (!list) return;
-        list.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = e.target.checked; });
+        list.querySelectorAll('input[type="checkbox"]:not(:disabled)').forEach(cb => { cb.checked = e.target.checked; });
         updatePrintLabelSubmitState();
     });
     document.getElementById('pp-print-label-list')?.addEventListener('change', updatePrintLabelSubmitState);
@@ -16770,7 +16779,8 @@ function renderPhaseRow(phase) {
     return `
         <div class="pp-phase-row" data-phase-id="${escapeAttr(phase.id)}">
             <span class="pp-phase-grip" aria-hidden="true">⋮⋮</span>
-            <input type="text" class="pp-phase-name" data-action="phase-rename" value="${escapeAttr(phase.phase_name || '')}" />
+            <input type="text" class="pp-phase-name${phaseNameIsDefault(phase.phase_name) ? ' pp-phase-name-default' : ''}" data-action="phase-rename" value="${escapeAttr(phase.phase_name || '')}" />
+            <span class="pp-phase-default-tag" title="This phase still has the name it was created with. Shorten the project name and add what this phase is (for example: Jane 15FL Tile). The folder tab label cannot be printed until it has its own name."${phaseNameIsDefault(phase.phase_name) ? '' : ' hidden'}>not named yet</span>
             <button type="button" class="pp-phase-delete" data-action="phase-delete" data-phase-id="${escapeAttr(phase.id)}" title="Delete phase">×</button>
         </div>
     `;
@@ -16784,7 +16794,7 @@ async function handleEnablePhases() {
     const enableBtn = document.getElementById('pp-phases-enable-btn');
     const ok = window.confirm(
         'Enable phases for this project?\n\n' +
-        'All existing castings and crates will be moved into "Phase 1". ' +
+        `All existing castings and crates will be moved into the first phase, "${phaseDefaultName(1)}". ` +
         'Once enabled, phases stay on for this project — this can\'t be undone.'
     );
     if (!ok) return;
@@ -16794,6 +16804,13 @@ async function handleEnablePhases() {
         currentPhasesEnabled = !!result.enabled;
         currentPhases = result.phases || [];
         phasesLoadedFor = currentProjectNumber;
+        // The first phase starts with the project name like every later one (2026-12-22). The service names it
+        // "Phase 1"; it is renamed here, so the service file (loaded without a version) stays as it is.
+        const first = currentPhases.length === 1 ? currentPhases[0] : null;
+        if (first && String(first.phase_name || '').trim() === 'Phase 1' && phaseDefaultName(1) !== 'Phase 1') {
+            try { const upd = await renamePhase(first.id, phaseDefaultName(1)); if (upd) currentPhases[0] = { ...first, ...upd }; }
+            catch (err) { logger.error('[project-portal] first phase name failed:', err); }
+        }
         ensureValidCurrentPhase();
         // Tag every loaded casting/crate locally so the in-memory state matches
         // what enablePhasesForProject just wrote to the DB. Avoids a reload.
@@ -16805,7 +16822,7 @@ async function handleEnablePhases() {
         renderPhasesSection();
         renderPhaseSwitcher();
         tabLabelSoon();      // the labels now start with the phase
-        showToast('Phases enabled — Phase 1 created.', 'success');
+        showToast(`Phases enabled — "${currentPhases[0]?.phase_name || 'Phase 1'}" created. Give it its own name when you know it.`, 'success');
     } catch (err) {
         logger.error('[project-portal] enablePhasesForProject failed:', err);
         showToast('Failed to enable phases. See console.', 'error');
@@ -16816,14 +16833,14 @@ async function handleEnablePhases() {
 async function handleAddProjectPhase() {
     if (!currentProjectNumber || !currentPhasesEnabled) return;
     try {
-        const taken = new Set(currentPhases.map(p => phaseCodeOf(p.phase_name)));
-        let n = currentPhases.length + 1;
-        while (taken.has(`PHASE${n}`)) n += 1;
-        const newPhase = await createPhase(currentProjectNumber, { phase_name: `Phase ${n}` });
+        const newPhase = await createPhase(currentProjectNumber, { phase_name: nextPhaseDefaultName() });
         if (newPhase) {
             currentPhases.push(newPhase);
             renderPhasesSection();
             renderPhaseSwitcher();
+            // Ready to be cut back and finished: the cursor sits at the end of the name.
+            const box = document.querySelector(`.pp-phase-row[data-phase-id="${newPhase.id}"] .pp-phase-name`);
+            if (box) { box.focus(); const end = box.value.length; try { box.setSelectionRange(end, end); } catch { /* not a text box */ } box.scrollLeft = box.scrollWidth; }
         }
     } catch (err) {
         logger.error('[project-portal] createPhase failed:', err);
@@ -16836,6 +16853,38 @@ async function handleAddProjectPhase() {
  *  crate names need is only that no two phases of a job come to the same code: the letters and numbers of the
  *  name in capitals ("By Type" = "BYTYPE" = "by-type"). A name that does is refused; nothing else is. */
 function phaseCodeOf(name) { return String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+// ---- How a phase is named (2026-12-22) ----
+// user: the phase name is what the folder tab label says, so it has to say what is in that folder, and nobody should
+// start from an empty box: a new phase starts as "<project name> Phase <n>", shown grey, to be cut back and finished
+// ("Jane St. 15th & 16th Floor Phase 2" -> "Jane 15FL Tile"; "7 Fairfield Pond Road Phase 3" -> "7 Fairfield By Type").
+// It may stay like that while the job is being set up. A name that still ENDS in "Phase <number>" counts as not named
+// yet: its folder tab label is not printed (printFolderTabLabels). Names given before this stay as they are.
+const PHASE_DEFAULT_RE = /(?:^|\s)Phase\s*#?(\d+)$/i;
+function phaseNameIsDefault(name) { return PHASE_DEFAULT_RE.test(String(name || '').trim()); }
+function phaseDefaultName(n) {
+    const project = String(document.getElementById('pp-f-project_name')?.value || '').replace(/\s+/g, ' ').trim();
+    return (project ? project + ' ' : '') + 'Phase ' + n;
+}
+/** The next free "<project name> Phase n": n is not used by another phase's name, and no crate of the job was ever
+ *  filed under that name (a phase renamed later leaves its hidden crate names behind; a new phase must not walk into them). */
+function nextPhaseDefaultName() {
+    const codes = new Set(currentPhases.map(p => phaseCodeOf(p.phase_name)));
+    const nums = new Set(currentPhases.map(p => Number((String(p.phase_name || '').trim().match(PHASE_DEFAULT_RE) || [])[1])).filter(Boolean));
+    const crateHas = (code) => (currentCrates || []).some(c => String(c.crate_number || '').toUpperCase().startsWith(code + '.'));
+    let n = currentPhases.length + 1;
+    for (let guard = 0; guard < 500; guard++, n++) {
+        const code = phaseCodeOf(phaseDefaultName(n));
+        if (!nums.has(n) && !codes.has(code) && !codes.has('PHASE' + n) && !crateHas(code)) break;
+    }
+    return phaseDefaultName(n);
+}
+/** Grey + "not named yet" while the box holds a default name; follows the typing. */
+function markPhaseRowDefault(input) {
+    const def = phaseNameIsDefault(input.value);
+    input.classList.toggle('pp-phase-name-default', def);
+    const tag = input.closest('.pp-phase-row')?.querySelector('.pp-phase-default-tag');
+    if (tag) tag.hidden = !def;
+}
 function phaseNameProblem(phaseId, name) {
     const t = String(name || '').trim();
     if (!t) return '';
@@ -18876,6 +18925,16 @@ async function openPrintLabelModal() {
     const hint = document.getElementById('pp-print-label-hint');
     if (hint) hint.textContent = `Pick the castings to print a folder tab label for. Each label shows ${currentPhasesEnabled ? 'the phase' : 'the project name'} and the cast on top, with the color log below.`
         + (msOn() ? ' Printing turns Folder Tab Label green on the Releasability Board. Castings whose label is already printed and still right start unticked.' : '');
+    // A phase that still has the name it was created with has no label to print yet (2026-12-22).
+    const unnamed = tabLabelUnnamedPhases(castings);
+    const unnamedIds = new Set(unnamed.map(p => p.id));
+    let warn = document.getElementById('pp-print-label-warn');
+    if (!warn && hint) { warn = document.createElement('div'); warn.id = 'pp-print-label-warn'; warn.className = 'pp-pl-warn'; hint.insertAdjacentElement('afterend', warn); }
+    if (warn) {
+        warn.hidden = unnamed.length === 0;
+        warn.innerHTML = unnamed.length ? `&#9888; ${tabLabelPhaseStopText(unnamed)} <button type="button" class="pp-pl-warn-go" data-pl-go-phases>Open the Phases list</button>` : '';
+        warn.querySelector('[data-pl-go-phases]')?.addEventListener('click', () => { closePrintLabelModal(); goToPhaseName(unnamed[0].id); });
+    }
     if (castings.length === 0) {
         list.innerHTML = '<p class="pp-import-remakes-empty">No castings yet — add castings first.</p>';
     } else {
@@ -18883,16 +18942,18 @@ async function openPrintLabelModal() {
             const t = tabLabelText(c, projectName);
             const desc = (c.description || '').trim();
             const r = msOn() ? msRow(c.id, TAB_LABEL) : null;
-            const tip = !msOn() ? '' : !r ? 'Not printed yet' : r.status === MS.GREEN ? `Printed${msWhen(r) ? ' ' + msWhen(r) : ''}, still right` : (msNote(r) || 'Not printed yet');
-            return `<label class="pp-print-label-row"${tip ? ` title="${escapeAttr(tip)}"` : ''}>
-                    <input type="checkbox" value="${escapeAttr(c.id)}"${due(c) ? ' checked' : ''}>
+            const off = unnamedIds.has(c.phase_id);
+            const long = !off && tabLabelHeadTooLong(t);
+            const tip = off ? 'The phase is not named yet: name it on Project Info first' : !msOn() ? '' : !r ? 'Not printed yet' : r.status === MS.GREEN ? `Printed${msWhen(r) ? ' ' + msWhen(r) : ''}, still right` : (msNote(r) || 'Not printed yet');
+            return `<label class="pp-print-label-row${off ? ' pp-print-label-row-off' : ''}"${tip ? ` title="${escapeAttr(tip)}"` : ''}>
+                    <input type="checkbox" value="${escapeAttr(c.id)}"${due(c) && !off ? ' checked' : ''}${off ? ' disabled' : ''}>
                     ${msOn() ? msDot(r?.status || MS.RED) : ''}
-                    <span class="pp-pl-cast">${t.kind === 'h' ? escapeHtml(t.top) + ' : ' : ''}${escapeHtml(t.cast)}${desc ? ` <span class="pp-pl-desc">${escapeHtml(desc)}</span>` : ''}</span>
+                    <span class="pp-pl-cast">${t.kind === 'h' ? escapeHtml(t.top) + ' : ' : ''}${escapeHtml(t.cast)}${desc ? ` <span class="pp-pl-desc">${escapeHtml(desc)}</span>` : ''}${off ? ' <span class="pp-pl-tag-off">phase not named yet</span>' : ''}${long ? ' <span class="pp-pl-tag-long" title="The top line is wider than the label. The printer cuts the end off. Shorten the phase name.">too long for the label</span>' : ''}</span>
                     <span class="pp-pl-color${t.color ? '' : ' pp-pl-color-empty'}">${escapeHtml(t.color || 'No color log')}</span>
                 </label>`;
         }).join('');
     }
-    if (allCb) { const rows = [...list.querySelectorAll('input[type="checkbox"]')]; allCb.checked = rows.length > 0 && rows.every(b => b.checked); }
+    if (allCb) { const rows = [...list.querySelectorAll('input[type="checkbox"]:not(:disabled)')]; allCb.checked = rows.length > 0 && rows.every(b => b.checked); }
     updatePrintLabelSubmitState();
     modal.hidden = false;
 }
@@ -18954,7 +19015,7 @@ function updatePrintLabelSubmitState() {
     const submit = document.getElementById('pp-print-label-submit');
     const allCb  = document.getElementById('pp-print-label-all');
     if (!list || !submit) return;
-    const boxes = Array.from(list.querySelectorAll('input[type="checkbox"]'));
+    const boxes = Array.from(list.querySelectorAll('input[type="checkbox"]:not(:disabled)'));
     const checked = boxes.filter(b => b.checked);
     submit.disabled = checked.length === 0;
     if (allCb) allCb.checked = boxes.length > 0 && checked.length === boxes.length;
@@ -18963,7 +19024,7 @@ function updatePrintLabelSubmitState() {
 async function handlePrintLabelConfirm() {
     const list = document.getElementById('pp-print-label-list');
     if (!list) return;
-    const ids = Array.from(list.querySelectorAll('input[type="checkbox"]:checked')).map(cb => cb.value);
+    const ids = Array.from(list.querySelectorAll('input[type="checkbox"]:checked:not(:disabled)')).map(cb => cb.value);
     if (ids.length === 0) return;
     // 2026-12-21: this print used to stamp the board's Labels light for every ticked casting, as if the PANEL labels had
     // been printed (user: "a few jobs have them as green, but they're not in the folder"). A folder label is not a panel
@@ -18976,8 +19037,71 @@ async function handlePrintLabelConfirm() {
     closePrintLabelModal();
     printFolderTabLabels(castings);
 }
+/** The phases of these castings that still carry the name they were created with ("... Phase 2"). */
+function tabLabelUnnamedPhases(castings) {
+    if (!currentPhasesEnabled) return [];
+    const out = [];
+    for (const c of (castings || [])) {
+        const ph = currentPhases.find(p => p.id === c.phase_id);
+        if (ph && phaseNameIsDefault(ph.phase_name) && !out.includes(ph)) out.push(ph);
+    }
+    return out;
+}
+function tabLabelPhaseStopText(phases) {
+    const names = phases.map(p => `<b>${escapeHtml(String(p.phase_name || '').trim())}</b>`).join(', ');
+    return `${phases.length === 1 ? 'This phase still has' : 'These phases still have'} the name ${phases.length === 1 ? 'it was' : 'they were'} created with: ${names}.
+        The phase name is the top line of the folder tab label, so it has to say what is in that folder. Give ${phases.length === 1 ? 'the phase' : 'each phase'} its own name on Project Info (Phases), then print the label.`;
+}
+/** Project Info, the Phases list, the cursor in that phase's name. */
+function goToPhaseName(phaseId) {
+    document.querySelector('.pp-tab-btn[data-tab="info"]')?.click();
+    setTimeout(() => {
+        const box = document.querySelector(`.pp-phase-row[data-phase-id="${phaseId}"] .pp-phase-name`);
+        if (!box) return;
+        box.scrollIntoView({ block: 'center' });
+        box.focus(); const end = box.value.length; try { box.setSelectionRange(end, end); } catch { /* not a text box */ }
+    }, 150);
+}
+/** The folder tab label is not printed for a phase that is not named yet (user 2026-12-22: "any attempt to print the
+ *  tab label with the default Phase number should not be allowed and prompt whomever is trying"). Stays until closed. */
+function showTabLabelPhaseStop(phases) {
+    document.getElementById('pp-ms-gate')?.remove();
+    const el = document.createElement('div');
+    el.id = 'pp-ms-gate';
+    el.className = 'pp-ms-gate';
+    el.innerHTML = `<div class="pp-ms-gate-box" role="alertdialog" aria-modal="true">
+        <div class="pp-ms-gate-title">&#9888; Phase not named yet &mdash; folder tab label not printed</div>
+        <div class="pp-ms-gate-text">${tabLabelPhaseStopText(phases)}</div>
+        <div class="pp-ms-gate-actions">
+            <button type="button" class="pp-secondary-btn" data-phase-stop-close>Close</button>
+            <button type="button" class="pp-ms-gate-cancel" data-phase-stop-go>Open the Phases list</button>
+        </div></div>`;
+    document.body.appendChild(el);
+    const done = () => { el.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') done(); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('click', (e) => { if (e.target === el) done(); });
+    el.querySelector('[data-phase-stop-close]').addEventListener('click', done);
+    el.querySelector('[data-phase-stop-go]').addEventListener('click', () => { done(); goToPhaseName(phases[0].id); });
+}
+/** True when the top line of a label is wider than the label (4 in less its margins, 12 pt bold): the printer would cut it. */
+let tabLabelMeasure = null;
+function tabLabelHeadTooLong(t) {
+    try {
+        tabLabelMeasure = tabLabelMeasure || document.createElement('canvas').getContext('2d');
+        tabLabelMeasure.font = "bold 16px 'Segoe UI', Arial, sans-serif";
+        const text = `${t.top} : ${t.cast}`;
+        return tabLabelMeasure.measureText(text).width + text.length * 0.16 > 3.8 * 96;
+    } catch { return false; }
+}
 /** One print job with the folder tab label of each of these castings; their light is stamped with what the labels say. */
 function printFolderTabLabels(castings) {
+    const unnamed = tabLabelUnnamedPhases(castings);
+    if (unnamed.length) {            // nothing is printed, no light moves
+        if (reprintRunning) reprintSaid = 'the phase is not named yet';
+        showTabLabelPhaseStop(unnamed);
+        return;
+    }
     const projectName = (document.getElementById('pp-f-project_name')?.value || '').trim();
     const html = buildFolderLabelHtml(castings, projectName);
     tabLabelPrinting.clear();

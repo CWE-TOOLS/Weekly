@@ -8,9 +8,9 @@
  */
 
 import { getMonday, getWeekMonth, getWeekOfMonth } from '../../utils/date-utils.js';
-import { TRACKING_ITEMS, TRACKING_ITEM_LABELS, TRACKING_ITEM_ABBREVIATIONS, STATUS, STATUS_DISPLAY, FOLDABLE_ITEMS, FOLD_TOGETHER, defaultStatusOf } from '../../config/releasability-config.js?v=20261221-4';
-import { isWeekCollapsed } from './releasability-state.js?v=20261221-4';
-import { AUTO_MILESTONES, NEVER_CLICKED_MILESTONES, PORTAL_MANUAL_MILESTONES, BOARD_TAG_OVERRIDE, MS_TO_BOARD, milestonesApply, MILESTONE_HOW } from '../../config/milestones-config.js?v=20261221-4';
+import { TRACKING_ITEMS, TRACKING_ITEM_LABELS, TRACKING_ITEM_ABBREVIATIONS, STATUS, STATUS_DISPLAY, FOLDABLE_ITEMS, FOLD_TOGETHER, defaultStatusOf } from '../../config/releasability-config.js?v=20261222-1';
+import { isWeekCollapsed } from './releasability-state.js?v=20261222-1';
+import { AUTO_MILESTONES, NEVER_CLICKED_MILESTONES, PORTAL_MANUAL_MILESTONES, BOARD_TAG_OVERRIDE, MS_TO_BOARD, milestonesApply, MILESTONE_HOW } from '../../config/milestones-config.js?v=20261222-1';
 
 // Portal-driven milestones (2026-10-15): "<project#>#<CAST#>" and "<project#>#<CAST#>@<phaseId>" -> Map(milestone -> row)
 let milestoneLookup = new Map();
@@ -592,25 +592,28 @@ function createProjectNameCell(project) {
     cell.appendChild(sampleTag);
   }
 
-  // Cast # to the RIGHT of the title: a small "Cast" label + the colored tag.
+  // To the RIGHT of the title: the phase tag, then a small "Cast" label + the colored cast tag.
   if (project.castingNumber) {
     const castWrap = document.createElement('span');
     castWrap.className = 'cast-number-wrap';
 
-    const castLabel = document.createElement('span');
-    castLabel.className = 'cast-number-label';
-    castLabel.textContent = 'Cast';
-    castWrap.appendChild(castLabel);
-
-    // Phase tag to the LEFT of the cast # — phased projects reuse cast numbers
-    // per phase, so "Cast #2" alone is ambiguous without it.
+    // Phase tag first — phased projects reuse cast numbers per phase, so "Cast #2" alone is ambiguous without it.
+    // The phase name is what says which folder this is (2026-12-22): it is never cut short. On a row with a phase
+    // the PROJECT name gives way instead (.has-phase in releasability.css), and "Cast" stands in front of the cast
+    // number, not in front of the phase (it used to read "CAST <phase> #4").
     if (project.phaseName) {
       const phaseBadge = document.createElement('span');
       phaseBadge.className = 'phase-badge';
       phaseBadge.textContent = project.phaseName;
       phaseBadge.title = `Phase: ${project.phaseName}`;
       castWrap.appendChild(phaseBadge);
+      cell.classList.add('has-phase');
     }
+
+    const castLabel = document.createElement('span');
+    castLabel.className = 'cast-number-label';
+    castLabel.textContent = 'Cast';
+    castWrap.appendChild(castLabel);
 
     const castBadge = document.createElement('span');
     castBadge.className = 'cast-number-badge';

@@ -27,7 +27,7 @@ import {
   getWeeksWithProjects,
   toggleWeekCollapsed,
   loadCollapsedWeeksPreference
-} from './releasability-state.js?v=20261221-4';
+} from './releasability-state.js?v=20261222-1';
 import {
   TRACKING_ITEMS,
   TRACKING_ITEM_LABELS,
@@ -35,8 +35,8 @@ import {
   VALIDATION,
   STATUS,
   STATUS_DISPLAY
-} from '../../config/releasability-config.js?v=20261221-4';
-import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold, WEEKS_AHEAD_TARGET, weeksAheadOfNow } from './releasability-grid.js?v=20261221-4';
+} from '../../config/releasability-config.js?v=20261222-1';
+import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold, WEEKS_AHEAD_TARGET, weeksAheadOfNow } from './releasability-grid.js?v=20261222-1';
 import { loadAllMilestones, saveMilestone } from '../../services/milestones-service.js';
 
 /** Pull the portal's milestone rows and index them by casting for the grid (AUTO columns). */
@@ -76,7 +76,7 @@ import {
   deleteManualWeek,
   updateManualWeekPositions,
   updateManualWeekName
-} from '../../services/releasability-data-service.js?v=20261221-4';
+} from '../../services/releasability-data-service.js?v=20261222-1';
 import { loadProject } from '../../services/projects-service.js';
 import { loadPhasesForProject } from '../../services/phases-service.js';
 import {
@@ -1028,14 +1028,14 @@ function executePrint(projects, projectsByWeek, selectedWeeks, getWeekLabel) {
         const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
         startDate = `${days[d.getDay()]} ${d.getDate()}`;
       }
-      // The row reads like the board's row: job number, the portal's job name, CAST + phase + cast number
+      // The row reads like the board's row: job number, the portal's job name, phase + CAST + cast number (2026-12-22: CAST belongs to the number)
       // (it used to print the Optimizer sheet's own row name, which the board only shows on hover) 2026-11-12
       const num = p.projectNumber ? esc(p.projectNumber) : '';
       const name = esc(p.displayName || p.project || '');
       const castNum = p.castingNumber == null ? '' : String(p.castingNumber).trim();
       const sample = p.autoComplete === 'sample' ? '<span class="pn-sample">SAMPLE</span>' : '';
       const cast = castNum
-        ? `<span class="pn-cast">CAST${p.phaseName ? ` <span class="pn-phase">${esc(p.phaseName)}</span>` : ''} <b>#${esc(castNum)}</b></span>`
+        ? `<span class="pn-cast">${p.phaseName ? `<span class="pn-phase">${esc(p.phaseName)}</span> ` : ''}CAST <b>#${esc(castNum)}</b></span>`
         : '';
       tableRows += `<tr><td class="project-name"><span class="pn-num">${num}</span><span class="pn-name">${name}</span>${sample}${cast}</td><td class="start-date">${startDate}</td></tr>`;
     });
