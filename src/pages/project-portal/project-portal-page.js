@@ -16781,6 +16781,7 @@ function renderPhaseRow(phase) {
             <span class="pp-phase-grip" aria-hidden="true">⋮⋮</span>
             <input type="text" class="pp-phase-name${phaseNameIsDefault(phase.phase_name) ? ' pp-phase-name-default' : ''}" data-action="phase-rename" value="${escapeAttr(phase.phase_name || '')}" />
             <span class="pp-phase-default-tag" title="This phase still has the name it was created with. Shorten the project name and add what this phase is (for example: Jane 15FL Tile). The folder tab label cannot be printed until it has its own name."${phaseNameIsDefault(phase.phase_name) ? '' : ' hidden'}>not named yet</span>
+            <span class="pp-phase-long-tag" title="With the cast number this name is wider than the folder tab label, so the printer cuts the end off. Shorten the phase name."${phaseNameTooLong(phase.id, phase.phase_name) ? '' : ' hidden'}>too long for the label</span>
             <button type="button" class="pp-phase-delete" data-action="phase-delete" data-phase-id="${escapeAttr(phase.id)}" title="Delete phase">×</button>
         </div>
     `;
@@ -16882,8 +16883,21 @@ function nextPhaseDefaultName() {
 function markPhaseRowDefault(input) {
     const def = phaseNameIsDefault(input.value);
     input.classList.toggle('pp-phase-name-default', def);
-    const tag = input.closest('.pp-phase-row')?.querySelector('.pp-phase-default-tag');
+    const row = input.closest('.pp-phase-row');
+    const tag = row?.querySelector('.pp-phase-default-tag');
     if (tag) tag.hidden = !def;
+    const long = row?.querySelector('.pp-phase-long-tag');
+    if (long) long.hidden = !phaseNameTooLong(row.dataset.phaseId, input.value);
+}
+/** True when this phase name, with the widest cast name of the phase after it, does not fit on the top line of the
+ *  folder tab label (user 2026-12-22: say so while the name is typed, not only at the print). A phase with no castings
+ *  yet is measured with "Cast#10". A name that is not given yet is not judged. */
+function phaseNameTooLong(phaseId, name) {
+    const top = String(name || '').trim();
+    if (!top || phaseNameIsDefault(top)) return false;
+    const casts = (currentCastings || []).filter(c => c.phase_id === phaseId).map(c => formatStickerCasting(c.casting_number));
+    if (!casts.length) casts.push('Cast#10');
+    return casts.some(cast => tabLabelHeadTooLong({ top, cast }));
 }
 function phaseNameProblem(phaseId, name) {
     const t = String(name || '').trim();
