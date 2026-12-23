@@ -9061,7 +9061,8 @@ async function loadCastDayContext() {
             if (isMine(t) || !dates.includes(isoDay(parseDate(t.date)))) continue;
             const tpn = String(t.projectNumber || '').trim(), tcn = String(t.castingNumber || '').trim();
             const key = tpn ? `${tpn}|${tcn}` : `name|${String(t.project || '').trim().toLowerCase()}`;
-            const e = byKey.get(key) || { key, project_number: tpn, casting_number: tcn, taskName: String(t.resolvedProjectName || t.project || '').trim(), taskSide: null, dates: new Set(), allDates: new Set() };
+            const e = byKey.get(key) || { key, project_number: tpn, casting_number: tcn, taskName: String(t.resolvedProjectName || t.project || '').trim(), labelName: '', taskSide: null, dates: new Set(), allDates: new Set() };
+            if (!e.labelName && t.labelName) e.labelName = String(t.labelName).trim();   // 2026-12-23: its folder tab label text / phase, as on the weekly card
             if (!e.taskSide && ['A', 'B', 'AB'].includes(t.castingSide)) e.taskSide = t.castingSide;
             e.dates.add(isoDay(parseDate(t.date)));          // which of THIS casting's days they share
             byKey.set(key, e);
@@ -9084,7 +9085,7 @@ async function loadCastDayContext() {
                 id: r ? r.id : null,
                 project_number: e.project_number || '',
                 casting_number: e.casting_number,
-                projectName: e.project_number ? (clProjectNames.get(e.project_number) || e.taskName) : e.taskName,
+                projectName: e.labelName || (e.project_number ? (clProjectNames.get(e.project_number) || e.taskName) : e.taskName),
                 casting_side: ['A', 'B', 'AB'].includes(r?.casting_side) ? r.casting_side : e.taskSide,
                 inPortal: !!r,
                 dates: [...e.dates].sort(), allDates: castDayDates([...e.allDates].map(x => ({ iso: x.split('|')[0], day: x.split('|')[1] }))),
@@ -9751,7 +9752,7 @@ async function deriveLayoutBaseMilestones() {
 function printLayoutConditionNotice(castingId, cond) {
     const casting = currentCastings.find(c => c.id === castingId);
     const projectName = (document.getElementById('pp-f-project_name')?.value || '').trim();
-    const job = [currentProjectNumber, projectName].filter(Boolean).join(' ');
+    const job = [currentProjectNumber, castJobName(casting, projectName)].filter(Boolean).join(' ');   // 2026-12-23: named like the folder tab label
     const cast = casting?.casting_number || '';
     const today = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Casting Layout — Special Condition — ${escapeHtml(job)} — Cast ${escapeHtml(cast)}</title><style>
@@ -15729,7 +15730,7 @@ function renderBatchAssignTable(plan) {
 
 function renderBatchTicketCards(casting, ticket, plan) {
     const activeLog = getActiveBatchColorLog(casting, ticket);
-    const projectName = document.getElementById('pp-f-project_name')?.value || '';
+    const projectName = castJobLine(casting);   // 2026-12-23: job number + the name the folder tab label carries
     const sampleName = activeLog?.name || '';
     const castMethod = activeLog?.castMethod || '';
     const castNumber = btCastLabel(casting, ticket);
@@ -17518,7 +17519,7 @@ function buildTrackPrintHtml(casting, components, projectNumber, projectName, da
         .sort((a, b) => TRACK_PRINT_ORDER.indexOf(a) - TRACK_PRINT_ORDER.indexOf(b));
 
     // ---------- Header values ----------
-    const projectLabel = [projectNumber, projectName]
+    const projectLabel = [projectNumber, castJobName(casting, projectName)]   // 2026-12-23: named like the folder tab label, with the job number
         .map(s => (s == null ? '' : String(s).trim()))
         .filter(Boolean)
         .join(' — ');
@@ -18934,6 +18935,19 @@ function castLabelDefault(casting) {
     const phase = currentPhasesEnabled ? String(currentPhases.find(p => p.id === casting?.phase_id)?.phase_name || '').trim() : '';
     return phase || String(document.getElementById('pp-f-project_name')?.value || '').trim().replace(/\s*\n\s*/g, ' ') || 'PROJECT NAME';
 }
+/** The name a casting goes by outside the two labels (2026-12-23: tracking sheet, batch tickets, Optimizer Hours print,
+ *  Casting Layout notice; the same order as the weekly cards): the text typed in its Folder tab label box, else its
+ *  phase once the phase has a name of its own, else the project name. The caller puts the job number beside it. */
+function castJobName(casting, projectName = null) {
+    const own = castLabelOf(casting);
+    const phase = currentPhasesEnabled ? String(currentPhases.find(p => p.id === casting?.phase_id)?.phase_name || '').trim() : '';
+    const project = String(projectName ?? document.getElementById('pp-f-project_name')?.value ?? '').trim().replace(/\s*\n\s*/g, ' ');
+    return own || (phase && !phaseNameIsDefault(phase) ? phase : '') || project;
+}
+/** "0896 · Jane 15FL Tile": the job number with that name (the PROJECT line of a batch ticket). */
+function castJobLine(casting, projectName = null) {
+    return [String(currentProjectNumber || '').trim(), castJobName(casting, projectName)].filter(Boolean).join(' · ');
+}
 function castLabelTooLong(casting, text) {
     const top = cleanCastLabel(text);
     return !!top && tabLabelHeadTooLong({ top, cast: formatStickerCasting(casting?.casting_number) });
@@ -19802,8 +19816,9 @@ function buildOptPrintPage(casting, phases, projectNumber, projectName) {
     const phaseName = currentPhasesEnabled
         ? (currentPhases.find(p => p.id === casting.phase_id)?.phase_name || '')
         : '';
-    const projectLabel = [projectNumber, projectName].filter(Boolean).map(s => escapeHtml(s)).join(' — ');
-    const castLabel = phaseName ? `${escapeHtml(phaseName)} &middot; Cast ${escapeHtml(num)}` : `Cast ${escapeHtml(num)}`;
+    const jobName = castJobName(casting, projectName);   // 2026-12-23: named like the folder tab label, with the job number
+    const projectLabel = [projectNumber, jobName].filter(Boolean).map(s => escapeHtml(s)).join(' — ');
+    const castLabel = phaseName && String(phaseName).trim() !== jobName ? `${escapeHtml(phaseName)} &middot; Cast ${escapeHtml(num)}` : `Cast ${escapeHtml(num)}`;   // the phase only when the line above is not the phase already
 
     const stagedCells = optScheduler ? optStagedCells(String(num)).filter(c => c.hours != null || c.taskName) : [];
     if (stagedCells.some(c => Number(c.hours) > 0)) {
@@ -20095,7 +20110,7 @@ function handlePrintBatchTicketsNow(castingId, days = null) {
         return false;
     }
 
-    const projectName = document.getElementById('pp-f-project_name')?.value || '';
+    const projectName = castJobLine(casting);   // 2026-12-23: job number + the name the folder tab label carries
     btLastPrintedDays = btDays(castingId)
         ? { printed: [...new Set(printable.map(p => btDayOf(p.ticket)))], batched: [...new Set(every.map(p => btDayOf(p.ticket)))] } : null;
     if (leftOver.length) showToast(`Not printed, left over (${btDays(castingId) ? 'nothing of that color casts on that day any more' : 'no piece of this casting is that color any more'}): ${leftOver.join(', ')}`, 'info', 10000);
