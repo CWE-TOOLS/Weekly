@@ -7908,7 +7908,7 @@ function getComponentCount(crateId) {
     return n;
 }
 
-// Tracking rows have a Truck box (1–20) and a Crate # box (1–20). Together they say where THIS panel
+// Tracking rows have a Truck box (1–20) and a Crate # box (1–30). Together they say where THIS panel
 // goes; changing either box moves only this panel. A crate number with no truck is a crate that has
 // not been put on a truck yet (the Shipping tab can give it one later, or the Truck box here can).
 // Picking a truck before a crate number is remembered for the row until a crate number is picked.
@@ -8060,7 +8060,7 @@ function truckOptionsHtml(selectedTruck, { bulk = false } = {}) {
     const opts = [...nums].sort((a, b) => a - b).map(t => `<option value="${t}"${!bulk && t === Number(selectedTruck) ? ' selected' : ''}>Truck ${t}</option>`);
     return head.concat(opts).join('');
 }
-/** Options for the Crate # boxes: 1–20 plus any other number already in use in this phase. Numbers only. */
+/** Options for the Crate # boxes: 1–30 plus any other number already in use in this phase. Numbers only. */
 function crateOptionsHtml(selectedId, { bulk = false } = {}) {
     const crates = getCratesForActivePhase();
     const head = bulk
@@ -10235,7 +10235,7 @@ function renderTrackSection(casting) {
     `;
 }
 
-const CRATE_NUMBER_OPTIONS = Array.from({ length: 20 }, (_, i) => String(i + 1));
+const CRATE_NUMBER_OPTIONS = Array.from({ length: 30 }, (_, i) => String(i + 1));   // 30 since 2026-12-23 (user), was 20
 
 function renderTrackCard(comp, castingId) {
     const lockTitle = 'Synced from Castings inventory — edit there';
