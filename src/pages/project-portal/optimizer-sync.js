@@ -22,7 +22,8 @@ import { GOOGLE_SHEETS } from '../../config/api-config.js';
 
 const DEMO = typeof window !== 'undefined' && window.__OPT_SYNC_DEMO === true;
 const DEMO_KEY = 'optSyncDemo';
-const OPT_SYNC_URL = '';            // address of the Google web app that writes the names; '' = not connected
+// Connected 2026-12-23: web app "Optimizer name sync" (script version 3) on the account that owns the Optimizers.
+const OPT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwJagtll1usdOhLFZOSgNfh3glXNum6ivEv5egXRtKZCi0711fAPKpY3WSVBBt678eyUQ/exec';   // '' = not connected (button hidden)
 /* For a try-out before the address is published: localStorage 'optSyncUrl' in one browser. Only a Google web app
    address is accepted, and the demo copy never uses it. */
 const WEB_APP_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
