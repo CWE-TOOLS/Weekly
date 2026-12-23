@@ -203,6 +203,8 @@ let currentCrates = [];                    // project_crates rows for current pr
 let cratesLoadedFor = null;                // project_number we last loaded crates for
 let crateSaveTimers = new Map();           // crateId -> debounce handle (per-field saves)
 let currentShipExpanded = new Set();       // crateIds whose body is expanded on Shipping tab
+let currentShipPicked = new Set();         // crateIds ticked on the Shipping tab, to print their packing lists in one go (2026-12-23)
+let shipPickAnchor = null;                 // last crate ticked by hand, for Shift+click ranges
 let shipQtyModeGlobal = false;             // when true, all crate cards + packing lists render as type×qty rollups
 let selectedComponentIds = new Set();      // tracking-tab multi-select for bulk crate assign
 let lastTrackSelectionAnchor = null;       // last component_id single-clicked in Tracking (for shift-click range select)
@@ -660,6 +662,8 @@ async function showFormView(projectNumber, draftOverrides = null) {
     for (const t of crateSaveTimers.values()) clearTimeout(t);
     crateSaveTimers.clear();
     currentShipExpanded.clear();
+    currentShipPicked.clear();
+    shipPickAnchor = null;
     shipQtyModeGlobal = false;
 
     // Invalidate phases cache.
@@ -13860,6 +13864,33 @@ function wireEvents() {
     // Shipping: per-crate event delegation (clicks)
     const shipList = document.getElementById('pp-ship-list');
     shipList?.addEventListener('click', async (e) => {
+        // Tick boxes: pick crates to print their packing lists together (Shift+click ticks the crates in between).
+        const pick = e.target.closest('input[data-action="ship-pick"]');
+        if (pick) {
+            const id = pick.closest('.pp-ship-crate[data-crate-id]')?.dataset.crateId;
+            if (!id) return;
+            const boxes = [...shipList.querySelectorAll('input[data-action="ship-pick"]:not(:disabled)')];
+            const idOf = (b) => b.closest('.pp-ship-crate[data-crate-id]')?.dataset.crateId;
+            const at = boxes.indexOf(pick);
+            const from = e.shiftKey && shipPickAnchor ? boxes.findIndex(b => idOf(b) === shipPickAnchor) : -1;
+            const range = from >= 0 && at >= 0 ? boxes.slice(Math.min(from, at), Math.max(from, at) + 1) : [pick];
+            for (const b of range) { const cid = idOf(b); if (!cid) continue; if (pick.checked) currentShipPicked.add(cid); else currentShipPicked.delete(cid); }
+            if (!e.shiftKey) shipPickAnchor = id;
+            shipPickRefresh();
+            return;
+        }
+        const pickTruck = e.target.closest('input[data-action="ship-pick-truck"]');
+        if (pickTruck) {
+            const section = pickTruck.closest('.pp-ship-truck');
+            for (const b of section?.querySelectorAll('input[data-action="ship-pick"]:not(:disabled)') || []) {
+                const cid = b.closest('.pp-ship-crate[data-crate-id]')?.dataset.crateId;
+                if (!cid) continue;
+                if (pickTruck.checked) currentShipPicked.add(cid); else currentShipPicked.delete(cid);
+            }
+            shipPickAnchor = null;
+            shipPickRefresh();
+            return;
+        }
         const expandBtn = e.target.closest('button[data-action="ship-toggle-expand"]');
         if (expandBtn) {
             const card = expandBtn.closest('.pp-ship-crate[data-crate-id]');
@@ -13906,6 +13937,12 @@ function wireEvents() {
             const componentId = unassignBtn.dataset.componentId;
             if (componentId) await assignComponentToCrate(componentId, null);
         }
+    });
+
+    // Shipping: the bar that shows while crates are ticked
+    document.getElementById('pp-ship-bulk-bar')?.addEventListener('click', (e) => {
+        if (e.target.closest('button[data-action="ship-bulk-print"]')) { handlePrintPickedPackingLists(); return; }
+        if (e.target.closest('button[data-action="ship-bulk-clear"]')) { currentShipPicked.clear(); shipPickAnchor = null; shipPickRefresh(); }
     });
 
     // Shipping: crate number / truck changes rename the hidden key (checked against the phase's other crates)
@@ -17115,6 +17152,8 @@ function renderShipping() {
     </div>`;
     if (visibleCrates.length === 0) {
         list.innerHTML = toolbar + `<div class="pp-ship-empty">No crates yet. Pick a truck and crate number on the <strong>Tracking</strong> tab, or add a truck here.</div>`;
+        currentShipPicked.clear();
+        shipPickRefresh();
         return;
     }
 
@@ -17127,6 +17166,9 @@ function renderShipping() {
             if (comp.crate_id && membersByCrate.has(comp.crate_id)) membersByCrate.get(comp.crate_id).push({ comp, casting });
         }
     }
+
+    // Ticks only stay on crates that are in view and have panels (a phase switch or an emptied crate drops them).
+    for (const id of [...currentShipPicked]) if (!(membersByCrate.get(id) || []).length) currentShipPicked.delete(id);
 
     // group by truck; numbered trucks first, "No truck yet" last
     const trucks = new Map();
@@ -17144,6 +17186,7 @@ function renderShipping() {
                <button type="button" class="pp-ship-add-btn" data-action="ship-add-crate" data-truck="0">+ Add crate</button>`;
         return `<section class="pp-ship-truck${t ? '' : ' pp-ship-truck-none'}" data-truck="${t}">
             <div class="pp-ship-truck-header">
+                <label class="pp-ship-truck-pick" title="Tick every crate of ${t ? `truck ${t}` : 'this group'} that has panels, to print their packing lists in one go"><input type="checkbox" data-action="ship-pick-truck" ${panels === 0 ? 'disabled' : ''} /></label>
                 <h3 class="pp-ship-truck-title">${t ? `Truck ${t}` : 'Not on a truck yet'}</h3>
                 <span class="pp-ship-truck-count">${crates.length} ${crates.length === 1 ? 'crate' : 'crates'} · ${panels} ${panels === 1 ? 'panel' : 'panels'}${shipWeightHtml(crates.flatMap(c => membersByCrate.get(c.id) || []))}</span>
                 <div class="pp-ship-truck-actions">${actions}</div>
@@ -17151,6 +17194,44 @@ function renderShipping() {
             ${crates.map(crate => renderCrateCard(crate, membersByCrate.get(crate.id) || [], numbered)).join('')}
         </section>`;
     }).join('');
+    shipPickRefresh();
+}
+
+/** Ticked crates that are on screen, in the order of the screen. */
+function shipPickedCrates() {
+    return sortCrates(getCratesForActivePhase().filter(c => currentShipPicked.has(c.id)));
+}
+
+/** Puts the ticks, the truck ticks and the bottom bar in line with currentShipPicked (no redraw, so nothing being typed is lost). */
+function shipPickRefresh() {
+    const list = document.getElementById('pp-ship-list');
+    if (list) {
+        for (const card of list.querySelectorAll('.pp-ship-crate[data-crate-id]')) {
+            const on = currentShipPicked.has(card.dataset.crateId);
+            const box = card.querySelector('input[data-action="ship-pick"]');
+            if (box) box.checked = on;
+            card.classList.toggle('pp-ship-crate-picked', on);
+        }
+        for (const section of list.querySelectorAll('.pp-ship-truck')) {
+            const all = section.querySelector('input[data-action="ship-pick-truck"]');
+            if (!all) continue;
+            const boxes = [...section.querySelectorAll('input[data-action="ship-pick"]:not(:disabled)')];
+            const n = boxes.filter(b => b.checked).length;
+            all.checked = boxes.length > 0 && n === boxes.length;
+            all.indeterminate = n > 0 && n < boxes.length;
+        }
+    }
+    const bar = document.getElementById('pp-ship-bulk-bar');
+    if (!bar) return;
+    const count = shipPickedCrates().length;
+    if (count === 0) { bar.hidden = true; bar.innerHTML = ''; return; }
+    bar.innerHTML = `
+        <div class="pp-track-bulk-inner">
+            <span class="pp-track-bulk-count">${count} ${count === 1 ? 'crate' : 'crates'} ticked</span>
+            <button type="button" class="pp-track-bulk-btn pp-track-bulk-btn-complete" data-action="ship-bulk-print" title="One print run: every ticked crate gets its own packing list, each starting on a new page">Print ${count === 1 ? 'packing list' : `${count} packing lists`}</button>
+            <button type="button" class="pp-track-bulk-clear" data-action="ship-bulk-clear">Clear ticks</button>
+        </div>`;
+    bar.hidden = false;
 }
 
 function renderCrateCard(crate, members, truckNums = []) {
@@ -17180,6 +17261,7 @@ function renderCrateCard(crate, members, truckNums = []) {
     return `
         <div class="pp-ship-crate${isOpen ? ' pp-ship-crate-open' : ''}" data-crate-id="${escapeAttr(crate.id)}">
             <div class="pp-ship-crate-header">
+                <input type="checkbox" class="pp-ship-crate-pick" data-action="ship-pick" ${memberCount === 0 ? 'disabled' : ''} ${currentShipPicked.has(crate.id) && memberCount ? 'checked' : ''} title="${memberCount === 0 ? 'Assign panels first' : 'Tick to print this packing list together with others (Shift+click ticks the crates in between)'}" aria-label="Tick this crate for printing" />
                 <button type="button" class="pp-ship-crate-chevron" data-action="ship-toggle-expand" aria-expanded="${isOpen}" title="${isOpen ? 'Collapse' : 'Expand'}">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <polyline points="9 18 15 12 9 6"/>
@@ -19443,7 +19525,8 @@ table.pk-table td.pk-checkbox { text-align: center; width: 0.45in; }
 }
 `;
 
-function buildPackingListHtml(crate, members, project) {
+/** sheetOnly: just the sheet (no page around it), for a run of several crates in one print. */
+function buildPackingListHtml(crate, members, project, sheetOnly = false) {
     const proj = project || {};
     const memberCount = members.length;
     const phaseName = currentPhasesEnabled
@@ -19510,7 +19593,7 @@ function buildPackingListHtml(crate, members, project) {
     }
 
     const truckNo = crateTruck(crate);
-    return `<!doctype html><html><head><meta charset="utf-8"><title>Packing List — ${escapeHtml(crateDisplay(crate))} — ${escapeHtml(proj.project_number || '')}</title><style>${PACKING_PRINT_CSS}</style></head><body>
+    const sheet = `
         <div class="pk-header">
             <div class="pk-title">PACKING LIST</div>
             <div class="pk-crate-num">${truckNo ? `TRUCK ${truckNo} · ` : ''}CRATE #${escapeHtml(crateNum(crate) || '—')}</div>
@@ -19566,7 +19649,28 @@ function buildPackingListHtml(crate, members, project) {
         </div>
 
         <div class="pk-footer">${escapeHtml(crateDisplay(crate))} · Project ${escapeHtml(proj.project_number || '')} · ${memberCount} ${memberCount === 1 ? 'panel' : 'panels'}</div>
-    </body></html>`;
+    `;
+    if (sheetOnly) return sheet;
+    return `<!doctype html><html><head><meta charset="utf-8"><title>Packing List — ${escapeHtml(crateDisplay(crate))} — ${escapeHtml(proj.project_number || '')}</title><style>${PACKING_PRINT_CSS}</style></head><body>${sheet}</body></html>`;
+}
+
+/**
+ * Several crates in one print run (2026-12-23): every crate keeps its own packing list, exactly as when printed alone,
+ * and starts on a new page. The corner of each page names the crate and counts that crate's pages from 1
+ * (one named page per crate; the browser cannot give a per-crate "of m").
+ */
+function buildPackingListsHtml(crates, membersByCrate, project) {
+    const proj = project || {};
+    const cssText = (s) => String(s || '').replace(/[\\"\r\n]/g, ' ');
+    const corner = "font-family: 'Segoe UI', Arial, sans-serif; font-size: 9pt; color: #475569;";
+    const pages = crates.map((crate, i) => `.pk-sheet-${i + 1} { page: pk${i + 1}; }
+@page pk${i + 1} { counter-increment: pk${i + 1}; @bottom-left { content: "${cssText(crateDisplay(crate))}"; ${corner} } @bottom-right { content: "Page " counter(pk${i + 1}); ${corner} } }`).join('\n');
+    const css = `${PACKING_PRINT_CSS}
+.pk-sheet { break-before: page; page-break-before: always; }
+.pk-sheet:first-child { break-before: auto; page-break-before: auto; }
+${pages}`;
+    const sheets = crates.map((crate, i) => `<div class="pk-sheet pk-sheet-${i + 1}">${buildPackingListHtml(crate, membersByCrate.get(crate.id) || [], proj, true)}</div>`).join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><title>Packing Lists — ${escapeHtml(proj.project_number || '')} — ${crates.length} crates</title><style>${css}</style></head><body>${sheets}</body></html>`;
 }
 
 function formatPackingDate(d) {
@@ -19642,6 +19746,28 @@ async function handlePrintTruckPackingList(truck) {
     try { project = await loadProject(currentProjectNumber); } catch (err) { logger.warn('[project-portal] loadProject for truck packing list failed:', err); }
     if (!project) project = { project_number: currentProjectNumber };
     printHtmlInIframe(buildTruckPackingListHtml(truck, crates, membersByCrate, project), 'pp-packing-print-frame', 'truck packing list');
+}
+
+/** The bar's button: the packing lists of every ticked crate, one print run. */
+async function handlePrintPickedPackingLists() {
+    if (!currentProjectNumber) { showToast('Save the project first', 'error'); return; }
+    const crates = shipPickedCrates();
+    if (!crates.length) return;
+    if (crates.length === 1) { handlePrintPackingList(crates[0].id); return; }
+    if (!currentColorLog) {
+        try { currentColorLog = (await loadColorLogForProject(currentProjectNumber)) || createEmptyColorLog(); }
+        catch (err) { logger.error('[project-portal] color-log load failed for packing lists:', err); currentColorLog = createEmptyColorLog(); }
+    }
+    const membersByCrate = new Map(crates.map(c => [c.id, []]));
+    for (const casting of currentCastings) {
+        for (const comp of getComponentsFor(casting.id)) if (comp.crate_id && membersByCrate.has(comp.crate_id)) membersByCrate.get(comp.crate_id).push({ comp, casting });
+    }
+    const withPanels = crates.filter(c => membersByCrate.get(c.id).length);
+    if (!withPanels.length) return;
+    let project = null;
+    try { project = await loadProject(currentProjectNumber); } catch (err) { logger.warn('[project-portal] loadProject for packing lists failed:', err); }
+    if (!project) project = { project_number: currentProjectNumber };
+    printHtmlInIframe(buildPackingListsHtml(withPanels, membersByCrate, project), 'pp-packing-print-frame', 'packing lists');
 }
 
 async function handlePrintPackingList(crateId) {

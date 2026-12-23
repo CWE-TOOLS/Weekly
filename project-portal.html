@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="src/styles/variables.css">
     <link rel="stylesheet" href="src/styles/base.css">
     <link rel="stylesheet" href="src/styles/buttons.css">
-    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261223-3">
+    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261223-4">
 
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 </head>
@@ -630,7 +630,7 @@
                         <div class="pp-ship-wrap">
                             <div class="pp-ship-header">
                                 <h2 class="pp-ship-title">Shipping</h2>
-                                <p class="pp-muted pp-ship-sub">Pick each panel's truck and crate number on the Tracking tab. Here you can move or renumber whole crates and print packing lists. Crate numbers can repeat from truck to truck.</p>
+                                <p class="pp-muted pp-ship-sub">Pick each panel's truck and crate number on the Tracking tab. Here you can move or renumber whole crates and print packing lists. Tick several crates to print their packing lists in one go. Crate numbers can repeat from truck to truck.</p>
                             </div>
 
                             <div id="pp-ship-needs-save" class="pp-castings-hint" hidden>
@@ -643,6 +643,7 @@
                             </label>
 
                             <div id="pp-ship-list" class="pp-ship-list"></div>
+                            <div id="pp-ship-bulk-bar" class="pp-track-bulk-bar" hidden></div>
                         </div>
                     </div>
 
@@ -1343,7 +1344,7 @@
         <div id="pp-toast" class="pp-toast" hidden></div>
     </div>
 
-    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261223-6"></script>
+    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261223-7"></script>
     <script type="module" src="src/utils/auto-update.js?v=20261023-1"></script>
 </body>
 </html>

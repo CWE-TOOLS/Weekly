@@ -5966,6 +5966,11 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
 .pp-ship-truck-count { font-size: 12px; color: #64748b; }
 .pp-ship-truck-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .pp-ship-truck-hint { font-size: 12px; color: #92400e; font-weight: 600; }
+/* Tick boxes to print several packing lists in one go (2026-12-23) */
+.pp-ship-truck-pick { display: inline-flex; align-items: center; cursor: pointer; margin: 0; }
+.pp-ship-truck-pick input, .pp-ship-crate-pick { width: 16px; height: 16px; margin: 0; flex: 0 0 auto; cursor: pointer; accent-color: #1d4ed8; }
+.pp-ship-truck-pick input:disabled, .pp-ship-crate-pick:disabled { cursor: not-allowed; opacity: 0.4; }
+.pp-ship-crate.pp-ship-crate-picked { border-color: #1d4ed8; box-shadow: 0 0 0 1px #1d4ed8; background: #f5f9ff; }
 .pp-ship-crate-truck { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #475569; }
 .pp-ship-crate-truck select { font-size: 12px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; }
 .pp-ship-crate {
