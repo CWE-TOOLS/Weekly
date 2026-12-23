@@ -153,6 +153,7 @@ import {
     deleteLayoutPosition,
 } from '../../services/casting-layout-service.js';
 import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from '../../services/supabase-service.js';
+import { loadSettingTimes } from '../../services/setting-times.js?v=20261223-1';
 import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261207-8';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
 import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261214-1';
@@ -5343,6 +5344,9 @@ function optLightWanted(castingId, r, st, edited) {
     const printed = optPrintMark(r) || (green ? optSeen().get(castingId) || '' : '');
     const want = (status, note) => (r?.status || MS.RED) === status && msNote(r) === note ? null
         : { status, note: printed ? withInvMark(note, 'oh=' + printed) : (note || null) };
+    // The NAME on the sheet changed after the print (2026-12-23, namePrintsCheck): that orange is not ours to clear or
+    // to reword while the hours are as printed (or the print is too old to say what its hours were).
+    if (r && r.status === MS.ORANGE && isNameNote(r) && (!optPrintMark(r) || optPrintMark(r) === st.sig)) return null;
     if (printed && printed === st.sig) return green ? null : want(MS.GREEN, '');   // as printed (again): the print stamp stays
     if (green && !printed) return null;                                      // nothing to compare with
     if (!(st.total > 0)) return r ? want(MS.RED, printed ? OPT_EMPTIED_NOTE : '') : null;
@@ -6513,6 +6517,8 @@ function stampPrinted(castingIds, milestone) {
         const stamped = msSet(id, milestone, final ? MS.GREEN : MS.ORANGE, { note: final ? (hoursNow ? withInvMark('', 'oh=' + hoursNow.sig) : tabNow ? withInvMark('', 'ft=' + tabNow) : colourNote) : withInvMark(EARLY_PRINT_NOTE, invEarlyMarks(id, milestone)), stamp: true });
         // Labels and the tracking sheet remember the panel numbers (and the labels their colours and descriptions) they showed (2026-12-21).
         if (SHOWN_PRINTS.includes(milestone)) stamped.then(row => shownPrintRecord(id, milestone, row)).catch(() => { /* msSet reports its own failures */ });
+        // ... and every sheet that shows the casting's name remembers that name (2026-12-23).
+        if (NAME_PRINTS[milestone]) stamped.then(row => namePrintRecord(id, milestone, row)).catch(() => { /* msSet reports its own failures */ });
         if (final && CI_DEPENDENT.includes(milestone)) invRebaseAfterPrint(id, milestone);
     }
 }
@@ -6527,7 +6533,7 @@ function stampBatchPrinted(castingId, last) {
     // stays printed). A day with no batch ticket at all never counts as printed.
     const note = batchDaysStamp(needed, last.printed, msRow(castingId, 'Batching Sheets'), needed.filter(n => !(last.batched || []).includes(n)));
     if (!note) return stampPrinted([castingId], 'Batching Sheets');
-    msSet(castingId, 'Batching Sheets', MS.ORANGE, { note, stamp: true });
+    msSet(castingId, 'Batching Sheets', MS.ORANGE, { note, stamp: true }).then(row => namePrintRecord(castingId, 'Batching Sheets', row)).catch(() => { /* msSet reports its own failures */ });
 }
 function msFlushPendingStamp() { const p = msPendingStamp; msPendingStamp = null; if (p) stampPrinted(p.ids, p.milestone); }
 /** Work has started on this item (forms laid out, jig list imported…): red becomes orange; green and orange stay. */
@@ -19088,7 +19094,8 @@ async function saveCastLabelNow(id, text) {
         }
         if (currentProjectNumber !== pn) return;
         if (text) castLabels.set(id, text); else castLabels.delete(id);
-        tabLabelSoon();                        // the Folder Tab Label light follows what the label says
+        nameLabelTimes = null;                 // read again: this text is newer than every print before it
+        tabLabelSoon();                        // the Folder Tab Label light follows what the label says (and so do the other printed sheets)
         refreshOptimizerSyncButton(true);      // and so does the name the Optimizer should have
     } catch (err) {
         logger.error('[project-portal] save folder tab label name failed:', err);
@@ -19141,6 +19148,7 @@ function tabLabelTyping() {
 }
 /** Check the folder tab label lights of the job in a moment. Never awaited, never throws. */
 function tabLabelSoon(delay = 900) {
+    namePrintsSoon(delay + 300);            // the same events change the name on the other printed sheets
     clearTimeout(tabLabelTimer);
     if (!msOn() || !currentProjectNumber) return;
     tabLabelTimer = setTimeout(() => { tabLabelCheck().catch(err => logger.warn('[milestones] folder tab label light not checked (left as it is):', err)); }, delay);
@@ -19196,6 +19204,175 @@ async function tabLabelCheck() {
         }
         updateMsFloat(); refreshInlineMs();
     } finally { tabLabelBusy = false; }
+}
+
+// ---- Every printed sheet follows the NAME it shows (2026-12-23) ----
+// user: "now that the change to the tab label happened i expected everything on the RB that get affected to turn orange
+// and appear in the 'print again' floater ... only folder tab label and panel labels stickers are on the list". Until
+// now only the Folder Tab Label light watched the name (the stickers on that list were orange for another reason).
+// The sheets that print the casting's name: panel labels (top line), tracking sheet, batch tickets (PROJECT line),
+// Optimizer Hours and the Jig List. The Casting Layout and the color log do not print it.
+// Each print remembers the name it showed, in plant_schedule_settings:
+//   name_printed:<castingId>:<l|t|b|o|j> = { stamp, name, kind [, back, flagged] }
+//     stamp    the print it belongs to (the light's stamped_at): printed again since = the record is old and ignored
+//     name     the name on the paper (null = not known: the print is older than this rule, only a reprint clears it)
+//     kind     f = text typed for the casting, h = the phase, p = the project name
+//     back     the light's own note while it was green (put back with it)
+//     flagged  the name it was turned orange for: a green that comes after that was set by a person and stays
+// Name different from the paper -> orange "... changed after this was printed — print it again" (the Print again box
+// lists it); put back -> green. A print from before this rule has no record: it is compared with the name this browser
+// first loaded, and a Folder tab label text saved AFTER the print counts as changed (that is how the texts typed
+// before this rule are caught). A light that is orange for another reason is left to the rule that turned it; a casting
+// already cast is left alone; nothing is judged while a name is being typed or before the names are in memory.
+const NAME_PRINTED_PREFIX = (typeof window !== 'undefined' && window.__NAME_PRINTED_PREFIX) || 'name_printed:';
+const NAME_PRINTS = { 'Labels': 'l', 'Final Tracking': 't', 'Batching Sheets': 'b', 'Final Optimizer HRS': 'o', 'Jig List': 'j' };
+const NAME_WORDS = { f: 'Folder tab label text', h: 'Phase name', p: 'Project name' };
+const NAME_NOTE_TAIL = ' changed after this was printed — print it again';
+const NAME_NOTE_RE = /^(folder tab label text|phase name|project name) changed after this was printed — print it again$/i;
+const nameRecBy = new Map();        // settings key -> the record as last read (null = read, none there)
+const nameReadFor = new Map();      // settings key -> the light's stamp the record was last read for
+const nameSeen = new Map();         // settings key -> { name, kind } this browser first loaded
+let nameLabelTimes = null;          // casting id -> when its Folder tab label text was last saved (null = not read)
+let nameFor = null, nameTimer = null, nameBusy = false;
+function nameKey(castingId, m) { return NAME_PRINTED_PREFIX + castingId + ':' + NAME_PRINTS[m]; }
+function isNameNote(r) { return NAME_NOTE_RE.test(msNote(r)); }
+function nameReset() {
+    if (nameFor === currentProjectNumber) return;
+    nameFor = currentProjectNumber; nameRecBy.clear(); nameReadFor.clear(); nameSeen.clear(); nameLabelTimes = null;
+}
+/** The name one print shows of a casting: { name, kind }, or null while that cannot be told. */
+function nameShownNow(casting, m) {
+    const pn = currentProjectNumber;
+    if (!pn || !casting || !castLabelsKnown() || (currentPhasesEnabled && phasesLoadedFor !== pn)) return null;
+    const projectName = document.getElementById('pp-f-project_name')?.value || '';
+    if (m === 'Labels') { const t = tabLabelText(casting, projectName); return { name: t.top, kind: t.kind }; }   // the top line of a panel label
+    const name = castJobName(casting, projectName);
+    const phase = currentPhasesEnabled ? String(currentPhases.find(p => p.id === casting.phase_id)?.phase_name || '').trim() : '';
+    return { name, kind: castLabelOf(casting) ? 'f' : (phase && !phaseNameIsDefault(phase)) ? 'h' : 'p' };
+}
+/** A print has just been stamped: this is the name it showed. */
+function namePrintRecord(castingId, m, row) {
+    if (!row || !row.stamped_at || !NAME_PRINTS[m]) return;
+    nameReset();
+    const now = nameShownNow(currentCastings.find(c => c.id === castingId), m);
+    if (!now) return;                                  // the names are not in memory: nothing honest to write down
+    const key = nameKey(castingId, m), rec = { stamp: row.stamped_at, name: now.name, kind: now.kind };
+    nameRecBy.set(key, rec); nameReadFor.set(key, row.stamped_at);
+    setSettingRow(key, rec).catch(err => logger.warn('[milestones] the name the print showed was not saved:', err));
+}
+function nameRecFor(key, stamp) {
+    const rec = nameRecBy.get(key);
+    return rec && typeof rec === 'object' && Date.parse(rec.stamp || '') === Date.parse(stamp || '') ? rec : null;
+}
+/** Check the printed sheets of the job against the name in a moment. Never awaited, never throws. */
+function namePrintsSoon(delay = 1200) {
+    clearTimeout(nameTimer);
+    if (!msOn() || !currentProjectNumber) return;
+    nameTimer = setTimeout(() => { namePrintsCheck().catch(err => logger.warn('[milestones] printed sheets not checked against the name (left as they are):', err)); }, delay);
+}
+async function namePrintsCheck() {
+    nameTimer = null;
+    const pn = currentProjectNumber;
+    if (!pn || !msOn() || formViewHidden()) return;
+    if (nameBusy || tabLabelTyping()) { namePrintsSoon(1500); return; }
+    if (currentPhasesEnabled && phasesLoadedFor !== pn) return;         // the phase names are not in memory: cannot tell
+    if (!castLabelsKnown()) {                                           // the names typed per casting are not in memory: read them, then ask again
+        loadCastLabels().then(() => { if (currentProjectNumber === pn && castLabelsKnown()) namePrintsSoon(300); });
+        return;
+    }
+    nameReset();
+    const here = () => currentProjectNumber === pn && !formViewHidden();
+    const cands = () => {
+        const out = [];
+        for (const c of currentCastings) {
+            if (String(c.project_number || '') !== String(pn)) continue;
+            if (!['none', 'today', 'soon'].includes(castDayInfo(c).state)) continue;   // cast days not read yet: cannot tell; already cast: left alone
+            for (const m of Object.keys(NAME_PRINTS)) {
+                const r = msRow(c.id, m);
+                if (!r || !r.stamped_at) continue;
+                const mine = r.status === MS.ORANGE && isNameNote(r);
+                if (r.status === MS.GREEN || mine) out.push({ c, m, key: nameKey(c.id, m), mine });
+            }
+        }
+        return out;
+    };
+    // what this browser first loaded, light by light (never overwritten)
+    for (const x of cands()) if (!nameSeen.has(x.key)) { const now = nameShownNow(x.c, x.m); if (now) nameSeen.set(x.key, now); }
+    if (!cands().length) return;
+    nameBusy = true;
+    try {
+        const ask = cands().filter(x => { const stamp = msRow(x.c.id, x.m)?.stamped_at; return !nameRecFor(x.key, stamp) && nameReadFor.get(x.key) !== stamp; });
+        if (ask.length) {
+            const stamps = new Map(ask.map(x => [x.key, msRow(x.c.id, x.m)?.stamped_at]));
+            const got = await loadSettingRows(ask.map(x => x.key), { strict: true });
+            if (!here()) return;
+            for (const x of ask) { nameRecBy.set(x.key, got.get(x.key) || null); nameReadFor.set(x.key, stamps.get(x.key)); }
+        }
+        // a print with no record, on a casting that has text typed for it: was the text saved after the print?
+        if (!nameLabelTimes && cands().some(x => !nameRecFor(x.key, msRow(x.c.id, x.m)?.stamped_at) && castLabelOf(x.c))) {
+            const ids = [...new Set(cands().filter(x => castLabelOf(x.c)).map(x => x.c.id))];
+            const got = await loadSettingTimes(ids.map(id => CAST_LABEL_PREFIX + id));
+            if (!here()) return;
+            nameLabelTimes = new Map([...got].map(([k, t]) => [k.slice(CAST_LABEL_PREFIX.length), t]));
+        }
+        if (tabLabelTyping()) { namePrintsSoon(1500); return; }
+        /** What one light should become: null = leave it; { status, note, rec } otherwise (rec = the record to save first). */
+        const wanted = (x) => {
+            const r = msRow(x.c.id, x.m);
+            if (!r || !r.stamped_at) return null;
+            const mine = r.status === MS.ORANGE && isNameNote(r);
+            if (r.status !== MS.GREEN && !mine) return null;               // it moved while the records were read
+            const now = nameShownNow(x.c, x.m);
+            if (!now) return null;
+            const mark = (String(r.note || '').match(INV_MARK_RE) || [''])[0];
+            let rec = nameRecFor(x.key, r.stamped_at);
+            if (!rec) {
+                if (mine) return null;                                     // its record is gone: only a reprint clears it
+                const seen = nameSeen.get(x.key);
+                const typedAt = nameLabelTimes ? nameLabelTimes.get(x.c.id) : undefined;
+                if (seen && seen.name !== now.name) rec = { stamp: r.stamped_at, name: seen.name, kind: seen.kind };
+                else if (now.kind === 'f' && typedAt && typedAt > Date.parse(r.stamped_at)) rec = { stamp: r.stamped_at, name: null, kind: 'f' };
+                else return null;                                          // as far as anybody can tell the paper says this name
+            }
+            if (rec.name === now.name) {
+                if (!mine) return null;
+                return { status: MS.GREEN, note: (typeof rec.back === 'string' && rec.back) ? rec.back : (mark || null), rec: { stamp: rec.stamp, name: rec.name, kind: rec.kind } };
+            }
+            if (r.status === MS.GREEN && rec.flagged === now.name) return null;   // told for this name already: a person set it green
+            const word = NAME_WORDS[now.kind === 'f' || rec.kind === 'f' ? 'f' : now.kind === 'h' || rec.kind === 'h' ? 'h' : 'p'];
+            const note = word + NAME_NOTE_TAIL;
+            if (mine && msNote(r) === note) return null;
+            const back = mine ? rec.back : (r.note || '');
+            return { status: MS.ORANGE, note: note + mark, rec: { stamp: rec.stamp, name: rec.name, kind: rec.kind, back: typeof back === 'string' ? back : '', flagged: now.name } };
+        };
+        if (!cands().some(x => wanted(x))) return;
+        // Judge against the lights as stored now: another screen may have printed a moment ago.
+        const rows = await loadMilestonesForProject(pn);
+        if (!here() || tabLabelTyping()) { if (here()) namePrintsSoon(1500); return; }
+        for (const c of currentCastings) {
+            if (String(c.project_number || '') !== String(pn)) continue;
+            for (const m of Object.keys(NAME_PRINTS)) {
+                const r = rows.get(c.id)?.get(m);
+                if (!r) continue;
+                if (!msByCasting.has(c.id)) msByCasting.set(c.id, new Map());
+                msByCasting.get(c.id).set(m, r);
+            }
+        }
+        let greened = false;
+        for (const x of cands()) {
+            const w = wanted(x);
+            if (!w) continue;
+            nameRecBy.set(x.key, w.rec); nameReadFor.set(x.key, w.rec.stamp);
+            await setSettingRow(x.key, w.rec);                       // first: without it "put back" could never be recognised
+            if (!here()) return;
+            await msSet(x.c.id, x.m, w.status, { note: w.note });
+            if (!here()) return;
+            if (w.status === MS.GREEN) greened = true;
+        }
+        updateMsFloat(); refreshInlineMs(); scheduleReprintFloat();
+        // a light that is green again is looked at by the rules that were kept away while it was orange
+        if (greened) { shownPrintsSoon(); optLightSoon(null, 800); }
+    } finally { nameBusy = false; }
 }
 
 function buildFolderLabelHtml(castings, projectName) {

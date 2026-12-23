@@ -32,6 +32,8 @@ export const WB_NEED_PREFIX = W.__WEEK_BATCH_NEED_PREFIX || 'week_batch_need:';
 export function changedDaysOfNote(status, note) {
     if (String(status || '') !== 'orange') return [];
     const text = String(note || '');
+    // Only the NAME on the ticket changed (2026-12-23): the mix is the same, the shop needs no new tickets.
+    if (/^(folder tab label text|phase name|project name) changed after this was printed/i.test(text)) return [];
     const days = [...text.matchAll(/Day (\d+) CHANGED/g)].map(m => parseInt(m[1], 10)).filter(n => n > 0);
     if (days.length) return [...new Set(days)].sort((a, b) => a - b);
     return /print it again/i.test(text) ? null : [];
