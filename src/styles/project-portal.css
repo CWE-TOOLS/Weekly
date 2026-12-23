@@ -7546,7 +7546,10 @@ body.pp-clay-zoom-open .pp-ms-float { display: none !important; }
 
 /* ---- Sync Optimizer Names (Project Info) ---- */
 .pp-modal.pp-os-modal { max-width: 860px; display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
-.pp-os-body { overflow: auto; gap: 10px; }
+/* The body scrolls; its parts keep their own height (2026-12-23: the list has overflow hidden, so as a flex child it was
+   squeezed to fit and its last rows were cut off with nothing to scroll). */
+.pp-os-body { overflow: auto; gap: 10px; flex: 1 1 auto; min-height: 0; }
+.pp-os-body > * { flex-shrink: 0; }
 .pp-os-demo { background: #fef3c7; border: 1px solid #fcd34d; color: #78350f; border-radius: 8px; padding: 8px 12px; font-size: 13px; }
 .pp-os-demo-link { color: #1d4ed8; font-weight: 600; margin-right: auto; }
 .pp-os-sheets { font-size: 13px; color: #334155; }
