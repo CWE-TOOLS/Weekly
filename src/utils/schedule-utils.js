@@ -76,8 +76,15 @@ export function generateSpecialDepartmentTasks(weekDates, monday, departmentName
 
     // Render an upcoming Cast task as "Project Name — Side A". The side suffix
     // is only appended when the task has a saved casting_side ('A' or 'B').
+    // 2026-12-23: the cast is named like its own weekly card (the casting's folder tab label text, else its phase,
+    // else the portal's project name), then the cast and the job number. Before, this was the schedule's own text,
+    // so the Batch / Layout rows kept an old name until somebody changed it in the Optimizer. A task the portal
+    // does not know keeps the schedule's text.
     const formatProjectWithSide = (t) => {
-        const name = escapeHtml(t.project);
+        const own = String(t.labelName || t.resolvedProjectName || '').trim();
+        const cast = String(t.castingNumber || '').trim();
+        const jobNo = String(t.projectNumber || '').trim();
+        const name = escapeHtml(own ? [own, cast ? `Cast ${cast}` : '', jobNo].filter(Boolean).join(' \u00b7 ') : t.project);
         const side = (t.castingSide === 'A' || t.castingSide === 'B')
             ? ` — Side ${t.castingSide}`
             : '';

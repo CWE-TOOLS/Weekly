@@ -73,5 +73,9 @@ export function sanitizeDescription(html) {
     // Restore <b> and </b> tags that were escaped
     safe = safe.replace(/&lt;b&gt;/gi, '<b>');
     safe = safe.replace(/&lt;&#x2F;b&gt;/gi, '</b>');
+    // The generated Batch / Layout text arrives escaped once already (the print uses it as it is), so the escape
+    // above doubled it and a name with "&" or "/" showed as "&amp;" / "&#x2F;" on the card. An entity that
+    // was escaped twice goes back to one entity: still text, never a tag (2026-12-23).
+    safe = safe.replace(/&amp;(amp|lt|gt|quot|#39|#x2F);/g, '&$1;');
     return safe;
 }
