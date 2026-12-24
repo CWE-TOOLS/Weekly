@@ -36,7 +36,7 @@ import {
   STATUS,
   STATUS_DISPLAY
 } from '../../config/releasability-config.js?v=20261222-2';
-import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold, WEEKS_AHEAD_TARGET, weeksAheadOfNow } from './releasability-grid.js?v=20261223-1';
+import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold, WEEKS_AHEAD_TARGET, weeksAheadOfNow } from './releasability-grid.js?v=20261224-1';
 import { boardRowName, boardRowPhase } from '../../utils/board-row-name.js';   // 2026-12-23: rows named like the folder tab label
 import { loadAllMilestones, saveMilestone } from '../../services/milestones-service.js';
 
@@ -77,7 +77,7 @@ import {
   deleteManualWeek,
   updateManualWeekPositions,
   updateManualWeekName
-} from '../../services/releasability-data-service.js?v=20261223-1';
+} from '../../services/releasability-data-service.js?v=20261224-1';
 import { loadProject } from '../../services/projects-service.js';
 import { loadPhasesForProject } from '../../services/phases-service.js';
 import {

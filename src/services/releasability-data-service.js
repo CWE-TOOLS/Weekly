@@ -523,7 +523,22 @@ export async function loadProjectsFromSheets(forceRefresh = false) {
 
       // Sort by Monday date to find earliest week from MILL/FORM OUT tasks only
       const sortedByMonday = [...relevantDeptTasks].sort((a, b) => a.mondayDate.localeCompare(b.mondayDate));
-      const earliestWeek = sortedByMonday[0].mondayDate;
+      let earliestWeek = sortedByMonday[0].mondayDate;
+
+      // Week rule (user, 2026-12-24): a cast whose first day is CNC lives in the week of its next
+      // department (Parts; Mill / Form Out when there is no Parts day) when that falls in a LATER week.
+      // Same week = nothing changes. A cast with CNC days only stays in its CNC week.
+      // The row then shows that later day as its start; the CNC day is kept for the hover text.
+      let startDate = earliestActualDate;
+      let cncStartDate = null;
+      if (sortedByActual[0].task.department === 'CNC') {
+        const afterCnc = sortedByActual.filter(info => info.task.department !== 'CNC');
+        if (afterCnc.length > 0 && afterCnc[0].mondayDate > earliestWeek) {
+          cncStartDate = earliestActualDate;
+          earliestWeek = afterCnc[0].mondayDate;
+          startDate = afterCnc[0].actualDate;
+        }
+      }
 
       // Get department from the earliest Mill or Form Out task
       const department = sortedByActual[0].task.department;
@@ -545,7 +560,8 @@ export async function loadProjectsFromSheets(forceRefresh = false) {
           projectNumber: projectNumber,
           castingNumber: castingNumber,
           weekMonday: earliestWeek,
-          actualStartDate: earliestActualDate,
+          actualStartDate: startDate,
+          cncStartDate: cncStartDate,
           department: department,
           source: PROJECT_SOURCE.SHEETS
         });
@@ -1163,6 +1179,7 @@ export async function loadAllReleasabilityData(forceRefresh = false) {
         labelName: labelNameOf(project.projectNumber, project.castingNumber, phaseId, phase ? phase.phaseName : ''),
         weekMonday: project.weekMonday,
         actualStartDate: project.actualStartDate,
+        cncStartDate: project.cncStartDate || null,
         department: project.department,
         source: project.source,
         // Sheets castings always live in the week derived from their scheduled

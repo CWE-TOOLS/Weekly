@@ -661,6 +661,12 @@ function createStartDateCell(project) {
     const day = startDate.getDate();
     cell.textContent = `${dayName} ${day}`;
     cell.title = startDateStr; // Tooltip with full date
+    // CNC ran in an earlier week: the row sits in the week of its next department (2026-12-24), say so on hover.
+    if (project.cncStartDate) {
+      const cnc = parseLocalDate(project.cncStartDate);
+      const cncText = cnc ? `${dayNames[cnc.getDay()]} ${cnc.getMonth() + 1}/${cnc.getDate()}` : project.cncStartDate;
+      cell.title = `${startDateStr}\nCNC starts earlier: ${cncText}. This cast is listed in the week of its next department.`;
+    }
   } else {
     cell.textContent = startDateStr;
   }
